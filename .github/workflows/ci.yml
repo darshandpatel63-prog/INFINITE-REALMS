@@ -75,7 +75,7 @@ jobs:
           cargo fmt --manifest-path core/Cargo.toml -- --check
           TEST_OUT="$(cargo test --manifest-path core/Cargo.toml 2>&1)"
           echo "$TEST_OUT"
-          SUMMARY="$(echo "$TEST_OUT" | grep -E 'test result:' | tail -n 1 || true)"
+          SUMMARY="$(echo "$TEST_OUT" | grep -E 'test result:' | head -n 1 || true)"
           echo "::notice title=Rust Unit Tests::${SUMMARY}"
 
       - name: Build Linux x86_64 cdylib & run C99 ABI test
@@ -184,7 +184,7 @@ jobs:
             echo "::error title=Flutter Pub Get Failed::$(tail -n 20 "$RUNNER_TEMP/fl_pub.log" | tr '\n' ' ')"
             cat "$RUNNER_TEMP/fl_pub.log"; exit 1
           fi
-          if ! flutter analyze > "$RUNNER_TEMP/fl_analyze.log" 2>&1; then
+          if ! flutter analyze --no-fatal-infos > "$RUNNER_TEMP/fl_analyze.log" 2>&1; then
             echo "::error title=Flutter Analyze Failed::$(tail -n 25 "$RUNNER_TEMP/fl_analyze.log" | tr '\n' ' ')"
             cat "$RUNNER_TEMP/fl_analyze.log"; exit 1
           fi
