@@ -41,4 +41,9 @@ Updated alongside every task commit per `docs/AI_WORK_INSTRUCTIONS/HALF_GAME.md`
 ## Phase 4 — Combat and Modes
 | Task | Description | Status | Commit | Notes |
 |---|---|---|---|---|
-| 4.1–4.7 | Non-graphic energy tools, hit/cover/shield rules, fair Bot AI FSM, TDM 4v4, Compact Arena, Drop-In Survival, isolated mode loadouts | VERIFIED (Rust 23/23); 3D combat scenes/HUD UNVERIFIED | pending | `core/src/combat.rs`; accessibility settings in `GameSettings.cs` |
+| 4.1–4.7 | Non-graphic energy tools, hit/cover/shield rules, fair Bot AI FSM, TDM 4v4, Compact Arena, Drop-In Survival, isolated mode loadouts | VERIFIED (Rust 23/23); 3D combat scenes/HUD UNVERIFIED | `0a9d55f` | `core/src/combat.rs`; accessibility settings in `GameSettings.cs` |
+
+## Phase 5 — Planet and Space
+| Task | Description | Status | Commit | Notes |
+|---|---|---|---|---|
+| 5.1–5.8 | Orbit/flight math, continuous atmosphere curve & shader, modular craft validation, per-system damage/repair, Aster system JSON, E2E Section 10 persistence test | PARTIAL (Rust 26/26 + data validator VERIFIED; full 3D spaceflight scene UNVERIFIED) | pending | `core/src/space.rs`, `data/solar_system_aster.json`, `game/shaders/atmosphere.gdshader`, `docs/HALF_GAME_REPORT.md` |

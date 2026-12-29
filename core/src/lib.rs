@@ -14,6 +14,7 @@ pub mod combat;
 pub mod movement;
 pub mod rng;
 pub mod save;
+pub mod space;
 pub mod survival;
 pub mod terrain;
 
