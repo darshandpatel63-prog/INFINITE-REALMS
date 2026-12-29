@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, "half-game", "ci-probe-*"]
+    branches: [main, "ci-probe-*"]
   pull_request:
     branches: [main]
 
@@ -179,10 +179,20 @@ jobs:
         working-directory: apps/dashboard
         run: |
           set -euo pipefail
-          flutter pub get
-          flutter analyze
-          flutter test
-          echo "::notice title=Flutter Dashboard::PASS (flutter analyze + flutter test)"
+          flutter --version
+          if ! flutter pub get > "$RUNNER_TEMP/fl_pub.log" 2>&1; then
+            echo "::error title=Flutter Pub Get Failed::$(tail -n 20 "$RUNNER_TEMP/fl_pub.log" | tr '\n' ' ')"
+            cat "$RUNNER_TEMP/fl_pub.log"; exit 1
+          fi
+          if ! flutter analyze > "$RUNNER_TEMP/fl_analyze.log" 2>&1; then
+            echo "::error title=Flutter Analyze Failed::$(tail -n 25 "$RUNNER_TEMP/fl_analyze.log" | tr '\n' ' ')"
+            cat "$RUNNER_TEMP/fl_analyze.log"; exit 1
+          fi
+          if ! flutter test --no-pub > "$RUNNER_TEMP/fl_test.log" 2>&1; then
+            echo "::error title=Flutter Test Failed::$(tail -n 25 "$RUNNER_TEMP/fl_test.log" | tr '\n' ' ')"
+            cat "$RUNNER_TEMP/fl_test.log"; exit 1
+          fi
+          echo "::notice title=Flutter Dashboard::PASS ($(tail -n 1 "$RUNNER_TEMP/fl_test.log"))"
 
   native-engine-screenshots:
     name: Native C++20/GLSL G1 autotest & real screenshots
@@ -286,12 +296,21 @@ jobs:
           echo "::notice title=Android Build Env::SDK=${SDK_DIR} NDK=${NDK_VER}"
 
           SDKMGR="$(command -v sdkmanager || find "$SDK_DIR/cmdline-tools" -name sdkmanager | sort -V | tail -n 1)"
+          # Avoid SIGPIPE under pipefail from `yes | sdkmanager`.
+          set +o pipefail
           yes | "$SDKMGR" --sdk_root="$SDK_DIR" --licenses > /dev/null 2>&1 || true
+          set -o pipefail
           if [ ! -d "$SDK_DIR/cmake/3.22.1" ]; then
-            yes | "$SDKMGR" --sdk_root="$SDK_DIR" "cmake;3.22.1" > /dev/null 2>&1
+            if ! "$SDKMGR" --sdk_root="$SDK_DIR" "cmake;3.22.1" > "$RUNNER_TEMP/sdk_cmake.log" 2>&1; then
+              echo "::error title=SDK cmake install failed::$(tail -n 20 "$RUNNER_TEMP/sdk_cmake.log" | tr '\n' ' ')"
+              cat "$RUNNER_TEMP/sdk_cmake.log"; exit 1
+            fi
           fi
           if [ ! -d "$SDK_DIR/platforms/android-35" ]; then
-            yes | "$SDKMGR" --sdk_root="$SDK_DIR" "platforms;android-35" > /dev/null 2>&1
+            if ! "$SDKMGR" --sdk_root="$SDK_DIR" "platforms;android-35" > "$RUNNER_TEMP/sdk_plat.log" 2>&1; then
+              echo "::error title=SDK platform-35 install failed::$(tail -n 20 "$RUNNER_TEMP/sdk_plat.log" | tr '\n' ' ')"
+              cat "$RUNNER_TEMP/sdk_plat.log"; exit 1
+            fi
           fi
 
           # Ensure Gradle >= 8.9 for AGP 8.7.3
@@ -305,7 +324,10 @@ jobs:
           MAJOR="$(echo "$GVER" | cut -d. -f1)"
           MINOR="$(echo "$GVER" | cut -d. -f2)"
           if [ "${MAJOR:-0}" -lt 8 ] || { [ "${MAJOR:-0}" -eq 8 ] && [ "${MINOR:-0}" -lt 9 ]; }; then
-            curl -fsSL -o "$RUNNER_TEMP/gradle.zip" "https://services.gradle.org/distributions/gradle-8.10.2-bin.zip"
+            if ! curl -fsSL -o "$RUNNER_TEMP/gradle.zip" "https://services.gradle.org/distributions/gradle-8.10.2-bin.zip"; then
+              echo "::error title=Gradle download failed::Could not download gradle-8.10.2-bin.zip"
+              exit 1
+            fi
             unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
             GRADLE_BIN="$RUNNER_TEMP/gradle-8.10.2/bin/gradle"
           fi
