@@ -1,0 +1,36 @@
+{
+  "id": "mission.silent_relay",
+  "version": 1,
+  "localization_key": "mission.silent_relay.title",
+  "prerequisites": [],
+  "start_condition": "player_spawned_at_tessaract",
+  "end_condition": "relay_signal_restored",
+  "location": "body.varuna_minor",
+  "environment": {
+    "weather": "mild_ion_squall",
+    "gravity_m_s2": 9.4,
+    "breathable": true
+  },
+  "npcs": ["npc.mira_kest", "npc.oro"],
+  "objectives": [
+    { "id": "talk_mira", "type": "talk", "target": "npc.mira_kest", "count": 1, "checkpoint": "cp_briefing" },
+    { "id": "descend_kite", "type": "guided_descent", "target": "craft.kite", "count": 1, "checkpoint": "cp_surface" },
+    { "id": "scan_markers", "type": "scan", "target": "survey_marker", "count": 3, "checkpoint": "cp_scanned" },
+    { "id": "repair_relay", "type": "repair", "target": "relay_core", "count": 2, "checkpoint": "cp_repaired" },
+    { "id": "return_signal", "type": "transmit", "target": "relay_dish", "count": 1, "checkpoint": "cp_done" }
+  ],
+  "rewards": {
+    "xp": 250,
+    "items": [{ "id": "relay_cert", "count": 1 }, { "id": "alloy_plate", "count": 4 }]
+  },
+  "failure_recovery": {
+    "mode": "respawn_at_checkpoint",
+    "ui_key": "ui.retry_mission",
+    "max_progress_loss_steps": 1
+  },
+  "checkpoints": ["cp_briefing", "cp_surface", "cp_scanned", "cp_repaired", "cp_done"],
+  "validation_rules": {
+    "requires_unique_objectives": true,
+    "requires_skippable_intro_under_sec": 60
+  }
+}

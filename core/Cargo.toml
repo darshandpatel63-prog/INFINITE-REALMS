@@ -1,0 +1,15 @@
+[package]
+name = "infinite_realms_core"
+version = "0.1.0"
+edition = "2021"
+license = "LicenseRef-Proprietary"
+description = "Authoritative simulation, rules, determinism, and save-format core for INFINITE REALMS."
+
+[lib]
+name = "infinite_realms_core"
+crate-type = ["cdylib", "rlib"]
+
+[profile.release]
+opt-level = 3
+lto = false
+panic = "unwind"

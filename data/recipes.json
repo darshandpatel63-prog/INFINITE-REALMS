@@ -1,0 +1,32 @@
+{
+  "items": [
+    "stone", "iron_ore", "fibre", "wood", "water", "crystal_shard",
+    "iron_ingot", "alloy_plate", "wire_bundle", "cloth", "plank",
+    "circuit_node", "relay_part", "battery_cell", "solar_cell",
+    "med_pack", "oxygen_canister", "ration_bar", "filter_cartridge",
+    "build_floor", "build_wall", "build_door", "build_roof",
+    "storage_box", "workbench", "generator", "relay_cert"
+  ],
+  "recipes": [
+    { "id": "r_iron_ingot", "inputs": { "iron_ore": 2, "wood": 1 }, "output": "iron_ingot", "output_count": 1 },
+    { "id": "r_alloy_plate", "inputs": { "iron_ingot": 2, "stone": 1 }, "output": "alloy_plate", "output_count": 1 },
+    { "id": "r_plank", "inputs": { "wood": 1 }, "output": "plank", "output_count": 2 },
+    { "id": "r_cloth", "inputs": { "fibre": 3 }, "output": "cloth", "output_count": 1 },
+    { "id": "r_wire_bundle", "inputs": { "iron_ingot": 1, "fibre": 2 }, "output": "wire_bundle", "output_count": 2 },
+    { "id": "r_circuit_node", "inputs": { "wire_bundle": 1, "crystal_shard": 1 }, "output": "circuit_node", "output_count": 1 },
+    { "id": "r_relay_part", "inputs": { "alloy_plate": 1, "circuit_node": 1 }, "output": "relay_part", "output_count": 1 },
+    { "id": "r_battery_cell", "inputs": { "iron_ingot": 1, "crystal_shard": 2 }, "output": "battery_cell", "output_count": 1 },
+    { "id": "r_solar_cell", "inputs": { "alloy_plate": 1, "crystal_shard": 2 }, "output": "solar_cell", "output_count": 1 },
+    { "id": "r_med_pack", "inputs": { "cloth": 2, "water": 1 }, "output": "med_pack", "output_count": 1 },
+    { "id": "r_oxygen_canister", "inputs": { "iron_ingot": 1, "water": 2 }, "output": "oxygen_canister", "output_count": 1 },
+    { "id": "r_ration_bar", "inputs": { "fibre": 2, "water": 1 }, "output": "ration_bar", "output_count": 1 },
+    { "id": "r_filter_cartridge", "inputs": { "cloth": 1, "stone": 1 }, "output": "filter_cartridge", "output_count": 1 },
+    { "id": "r_build_floor", "inputs": { "plank": 2, "stone": 1 }, "output": "build_floor", "output_count": 1 },
+    { "id": "r_build_wall", "inputs": { "plank": 2, "stone": 2 }, "output": "build_wall", "output_count": 1 },
+    { "id": "r_build_door", "inputs": { "plank": 3, "iron_ingot": 1 }, "output": "build_door", "output_count": 1 },
+    { "id": "r_build_roof", "inputs": { "plank": 2, "alloy_plate": 1 }, "output": "build_roof", "output_count": 1 },
+    { "id": "r_storage_box", "inputs": { "plank": 4, "iron_ingot": 1 }, "output": "storage_box", "output_count": 1 },
+    { "id": "r_workbench", "inputs": { "plank": 4, "alloy_plate": 2 }, "output": "workbench", "output_count": 1 },
+    { "id": "r_generator", "inputs": { "alloy_plate": 2, "battery_cell": 1, "wire_bundle": 2 }, "output": "generator", "output_count": 1 }
+  ]
+}

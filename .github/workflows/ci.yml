@@ -1,0 +1,427 @@
+name: CI
+
+on:
+  push:
+    branches: [main, "ci-probe-*"]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+
+jobs:
+  repo-hygiene:
+    name: Repository hygiene, zero-Godot check & data validation
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Block committed secrets and signing keys
+        run: |
+          set -euo pipefail
+          BAD_FILES="$(git ls-files | grep -E '(^|/)\.env($|\.)|\.(keystore|jks|p12|pfx|mobileprovision|key|pem|p8)$|(^|/)(key|local|signing)\.properties$|google-services\.json$|GoogleService-Info\.plist$|export_credentials\.cfg$' | grep -v '\.env\.example$' || true)"
+          if [ -n "$BAD_FILES" ]; then
+            echo "::error::Forbidden secret/key files tracked in git:"
+            echo "$BAD_FILES"
+            exit 1
+          fi
+          echo "::notice title=Secret Scan::OK (no forbidden key/secret files tracked)"
+
+      - name: Enforce zero Godot engine/SDK references in active code
+        run: |
+          set -euo pipefail
+          GODOT_HITS="$(git ls-files engine android shaders core scripts tools apps | xargs -r grep -inE 'godot-cpp|godotengine|Godot\.NET\.Sdk|libgodot|project\.godot|\.gdshader' || true)"
+          if [ -n "$GODOT_HITS" ]; then
+            echo "::error title=Godot Reference Found::${GODOT_HITS}"
+            exit 1
+          fi
+          echo "::notice title=Zero-Godot Check::PASS (no Godot engine/SDK references in active code)"
+
+      - name: Validate JSON data schemas & shader embed dry-run
+        run: |
+          set -euo pipefail
+          DATA_OUT="$(python3 tools/validate_data.py)"
+          echo "::notice title=Data Validation::${DATA_OUT}"
+          EMB_OUT="$(python3 tools/embed_shaders.py --shader-dir shaders --output "$RUNNER_TEMP/embedded_shaders.hpp")"
+          echo "::notice title=Shader Embed::${EMB_OUT}"
+
+  rust-core:
+    name: Rust core tests, C99 ABI & cross-compiles
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Ensure Rust toolchain and targets
+        run: |
+          set -euo pipefail
+          rustc --version
+          cargo --version
+          rustup target add aarch64-linux-android x86_64-pc-windows-gnu
+          echo "::notice title=Rust Version::$(rustc --version)"
+
+      - name: Format check & unit tests (core/)
+        run: |
+          set -euo pipefail
+          cargo fmt --manifest-path core/Cargo.toml -- --check
+          TEST_OUT="$(cargo test --manifest-path core/Cargo.toml 2>&1)"
+          echo "$TEST_OUT"
+          SUMMARY="$(echo "$TEST_OUT" | grep -E 'test result:' | head -n 1 || true)"
+          echo "::notice title=Rust Unit Tests::${SUMMARY}"
+
+      - name: Build Linux x86_64 cdylib & run C99 ABI test
+        run: |
+          set -euo pipefail
+          cargo build --manifest-path core/Cargo.toml --release
+          gcc -std=c99 -Wall -Wextra -Werror -Icore/include tests/c_abi/test_abi.c \
+            -Lcore/target/release -linfinite_realms_core -lm \
+            -Wl,-rpath,"$(pwd)/core/target/release" -o "$RUNNER_TEMP/test_abi"
+          OUT="$("$RUNNER_TEMP/test_abi")"
+          echo "::notice title=C ABI Test::${OUT}"
+          echo "$OUT" | grep -F "C_ABI_OK abi=1 health=13943244663511787050 seed=17036721771808058435"
+
+      - name: Cross-compile Android arm64-v8a & Windows x86_64 cdylib
+        run: |
+          set -euo pipefail
+          mkdir -p native_dist/linux-x86_64 native_dist/android-arm64 native_dist/windows-x86_64
+          cp core/target/release/libinfinite_realms_core.so native_dist/linux-x86_64/
+
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          NDK_DIR="$(find "$SDK_DIR/ndk" -maxdepth 1 -mindepth 1 -type d 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -z "$NDK_DIR" ]; then
+            echo "::error title=Android NDK missing::No NDK directory under $SDK_DIR/ndk"
+            exit 1
+          fi
+          NDK_VER="$(basename "$NDK_DIR")"
+          LINKER="$(find "$NDK_DIR/toolchains/llvm/prebuilt" -name 'aarch64-linux-android24-clang' | head -n 1 || true)"
+          if [ -z "$LINKER" ]; then
+            LINKER="$(find "$NDK_DIR/toolchains/llvm/prebuilt" -name 'aarch64-linux-android*-clang' | sort -V | head -n 1 || true)"
+          fi
+          echo "::notice title=Android NDK::version=${NDK_VER} linker=${LINKER}"
+          CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$LINKER" \
+          RUSTFLAGS="-C link-arg=-Wl,-soname,libinfinite_realms_core.so -C link-arg=-Wl,-z,max-page-size=16384" \
+            cargo build --manifest-path core/Cargo.toml --release --target aarch64-linux-android
+          cp core/target/aarch64-linux-android/release/libinfinite_realms_core.so native_dist/android-arm64/
+
+          if ! command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq gcc-mingw-w64-x86-64
+          fi
+          CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc \
+            cargo build --manifest-path core/Cargo.toml --release --target x86_64-pc-windows-gnu
+          cp core/target/x86_64-pc-windows-gnu/release/infinite_realms_core.dll native_dist/windows-x86_64/
+          echo "::notice title=Rust Natives Built::$(find native_dist -type f -exec ls -lh {} + | tr '\n' ' ')"
+
+      - name: Upload native Rust libraries
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rust-core-natives
+          path: native_dist/
+          retention-days: 7
+
+  c-cpp-tests:
+    name: C99 joystick bridge & C++20 terrain math tests
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Configure, build & run C/C++ unit tests
+        run: |
+          set -euo pipefail
+          cmake -S engine -B "$RUNNER_TEMP/engine_tests" -DCMAKE_BUILD_TYPE=Release -DIR_BUILD_DESKTOP=OFF -DIR_BUILD_TESTS=ON
+          cmake --build "$RUNNER_TEMP/engine_tests" -j"$(nproc)"
+          ctest --test-dir "$RUNNER_TEMP/engine_tests" --output-on-failure
+          JOUT="$("$RUNNER_TEMP/engine_tests/ir_joystick_test")"
+          TOUT="$("$RUNNER_TEMP/engine_tests/ir_terrain_test")"
+          echo "::notice title=C99 Joystick Test::${JOUT}"
+          echo "::notice title=C++20 Terrain Test::${TOUT}"
+
+  dotnet-tools:
+    name: Pure C# (.NET 10) data validator tool
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Build and run InfiniteRealms.Tools
+        run: |
+          set -euo pipefail
+          dotnet build tools/InfiniteRealms.Tools/InfiniteRealms.Tools.csproj -c Release --nologo
+          COUT="$(dotnet run --project tools/InfiniteRealms.Tools/InfiniteRealms.Tools.csproj -c Release --no-build -- data)"
+          echo "::notice title=C# Tools Validator::${COUT}"
+
+  flutter-dashboard:
+    name: Dart/Flutter companion dashboard analyze & test
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
+        with:
+          channel: stable
+
+      - name: Analyze & test companion dashboard
+        working-directory: apps/dashboard
+        run: |
+          set -euo pipefail
+          flutter --version
+          if ! flutter pub get > "$RUNNER_TEMP/fl_pub.log" 2>&1; then
+            echo "::error title=Flutter Pub Get Failed::$(tail -n 20 "$RUNNER_TEMP/fl_pub.log" | tr '\n' ' ')"
+            cat "$RUNNER_TEMP/fl_pub.log"; exit 1
+          fi
+          if ! flutter analyze --no-fatal-infos > "$RUNNER_TEMP/fl_analyze.log" 2>&1; then
+            echo "::error title=Flutter Analyze Failed::$(tail -n 25 "$RUNNER_TEMP/fl_analyze.log" | tr '\n' ' ')"
+            cat "$RUNNER_TEMP/fl_analyze.log"; exit 1
+          fi
+          if ! flutter test --no-pub > "$RUNNER_TEMP/fl_test.log" 2>&1; then
+            echo "::error title=Flutter Test Failed::$(tail -n 25 "$RUNNER_TEMP/fl_test.log" | tr '\n' ' ')"
+            cat "$RUNNER_TEMP/fl_test.log"; exit 1
+          fi
+          echo "::notice title=Flutter Dashboard::PASS ($(tail -n 1 "$RUNNER_TEMP/fl_test.log"))"
+
+  native-engine-screenshots:
+    name: Native C++20/GLSL G1 autotest & real screenshots
+    needs: [rust-core]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download Rust native libraries
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: rust-core-natives
+          path: native_dist/
+
+      - name: Install SDL2, Mesa OpenGL software rasterizer, glslang & Xvfb
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libsdl2-dev libgl1-mesa-dev libgl1-mesa-dri mesa-utils glslang-tools xvfb
+
+      - name: Validate all GLSL shaders as OpenGL ES 3.0 (#version 300 es)
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/gles3_shaders"
+          for f in shaders/*.vert shaders/*.frag; do
+            base="$(basename "$f")"
+            out="$RUNNER_TEMP/gles3_shaders/$base"
+            printf '#version 300 es\nprecision highp float;\nprecision highp int;\n' > "$out"
+            cat "$f" >> "$out"
+            if ! glslangValidator "$out" > "$RUNNER_TEMP/glsl_${base}.log" 2>&1; then
+              echo "::error title=GLES3 Shader Error (${base})::$(cat "$RUNNER_TEMP/glsl_${base}.log" | tr '\n' ' ')"
+              cat "$RUNNER_TEMP/glsl_${base}.log"; exit 1
+            fi
+          done
+          echo "::notice title=GLES3 Shader Validation::PASS (all 10 shaders valid under #version 300 es)"
+
+      - name: Build native C++20 desktop engine (OpenGL 3.3 Core)
+        run: |
+          set -euo pipefail
+          cmake -S engine -B "$RUNNER_TEMP/engine_desktop" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DIR_BUILD_DESKTOP=ON \
+            -DIR_BUILD_TESTS=OFF \
+            -DIR_RUST_CORE_DIR="$(pwd)/native_dist/linux-x86_64" > "$RUNNER_TEMP/cfg.log" 2>&1 || {
+              echo "::error title=Desktop cmake configure failed::$(tail -n 20 "$RUNNER_TEMP/cfg.log" | tr '\n' ' ')"
+              cat "$RUNNER_TEMP/cfg.log"; exit 1;
+            }
+          cmake --build "$RUNNER_TEMP/engine_desktop" -j"$(nproc)" > "$RUNNER_TEMP/build.log" 2>&1 || {
+            echo "::error title=Desktop build failed::$(tail -n 30 "$RUNNER_TEMP/build.log" | tr '\n' ' ')"
+            cat "$RUNNER_TEMP/build.log"; exit 1;
+          }
+          echo "::notice title=Desktop Engine Build::OK ($(du -sh "$RUNNER_TEMP/engine_desktop/ir_engine_desktop" | cut -f1))"
+
+      - name: Run G1+G2+G3 autotest under Xvfb + Mesa llvmpipe & verify 6 PNG screenshots
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/ppm" ci_screenshots
+          if ! LIBGL_ALWAYS_SOFTWARE=1 MESA_GL_VERSION_OVERRIDE=3.3 MESA_GLSL_VERSION_OVERRIDE=330 \
+              LD_LIBRARY_PATH="$(pwd)/native_dist/linux-x86_64:${LD_LIBRARY_PATH:-}" \
+              xvfb-run -a -s "-screen 0 1280x720x24" \
+              "$RUNNER_TEMP/engine_desktop/ir_engine_desktop" \
+              --autotest=g1g2g3 --shot-dir="$RUNNER_TEMP/ppm" --width=1280 --height=720 \
+              > "$RUNNER_TEMP/autotest.log" 2>&1; then
+            echo "::error title=G1+G2+G3 Autotest Failed::$(tail -n 25 "$RUNNER_TEMP/autotest.log" | tr '\n' ' ')"
+            cat "$RUNNER_TEMP/autotest.log"; exit 1
+          fi
+          cat "$RUNNER_TEMP/autotest.log"
+          PASS_LINE="$(grep -F 'AUTOTEST_PASS [g1g2g3]:' "$RUNNER_TEMP/autotest.log" || true)"
+          if [ -z "$PASS_LINE" ]; then
+            echo "::error title=Autotest Missing Pass Line::$(tail -n 20 "$RUNNER_TEMP/autotest.log" | tr '\n' ' ')"
+            exit 1
+          fi
+          echo "::notice title=G1+G2+G3 Autotest::${PASS_LINE}"
+
+          for name in g3_start_screen g3_kite_mira g1_world_joystick g3_relay_sunset g3_night_vista g3_mission_complete; do
+            PPM="$RUNNER_TEMP/ppm/${name}.ppm"
+            PNG="ci_screenshots/${name}.png"
+            python3 tools/ppm_to_png.py "$PPM" "$PNG"
+            CHK="$(python3 tools/check_screenshot.py "$PNG")"
+            echo "$CHK"
+            echo "::notice title=PNG ${name}::${CHK}"
+          done
+
+      - name: Upload verified CI screenshots
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-screenshots
+          path: ci_screenshots/*.png
+          retention-days: 14
+
+  android-native-apk:
+    name: Native Kotlin/NDK Android APK (arm64-v8a, zero Godot)
+    needs: [rust-core]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download Rust native libraries
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: rust-core-natives
+          path: native_dist/
+
+      - name: Stage Rust arm64-v8a library & prepare Android SDK/Gradle
+        run: |
+          set -euo pipefail
+          mkdir -p android/app/src/main/jniLibs/arm64-v8a
+          cp native_dist/android-arm64/libinfinite_realms_core.so android/app/src/main/jniLibs/arm64-v8a/
+
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          NDK_DIR="$(find "$SDK_DIR/ndk" -maxdepth 1 -mindepth 1 -type d | sort -V | tail -n 1)"
+          NDK_VER="$(basename "$NDK_DIR")"
+          echo "IR_NDK_VERSION=${NDK_VER}" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=${SDK_DIR}" >> "$GITHUB_ENV"
+          echo "::notice title=Android Build Env::SDK=${SDK_DIR} NDK=${NDK_VER}"
+
+          SDKMGR="$(command -v sdkmanager || find "$SDK_DIR/cmdline-tools" -name sdkmanager | sort -V | tail -n 1)"
+          # Avoid SIGPIPE under pipefail from `yes | sdkmanager`.
+          set +o pipefail
+          yes | "$SDKMGR" --sdk_root="$SDK_DIR" --licenses > /dev/null 2>&1 || true
+          set -o pipefail
+          if [ ! -d "$SDK_DIR/cmake/3.22.1" ]; then
+            if ! "$SDKMGR" --sdk_root="$SDK_DIR" "cmake;3.22.1" > "$RUNNER_TEMP/sdk_cmake.log" 2>&1; then
+              echo "::error title=SDK cmake install failed::$(tail -n 20 "$RUNNER_TEMP/sdk_cmake.log" | tr '\n' ' ')"
+              cat "$RUNNER_TEMP/sdk_cmake.log"; exit 1
+            fi
+          fi
+          if [ ! -d "$SDK_DIR/platforms/android-35" ]; then
+            if ! "$SDKMGR" --sdk_root="$SDK_DIR" "platforms;android-35" > "$RUNNER_TEMP/sdk_plat.log" 2>&1; then
+              echo "::error title=SDK platform-35 install failed::$(tail -n 20 "$RUNNER_TEMP/sdk_plat.log" | tr '\n' ' ')"
+              cat "$RUNNER_TEMP/sdk_plat.log"; exit 1
+            fi
+          fi
+
+          # Ensure Gradle >= 8.9 for AGP 8.7.3
+          GRADLE_BIN="gradle"
+          if command -v gradle >/dev/null 2>&1; then
+            GVER="$(gradle --version | grep -E '^Gradle ' | awk '{print $2}' || echo '0')"
+            echo "Found system Gradle: $GVER"
+          else
+            GVER="0"
+          fi
+          MAJOR="$(echo "$GVER" | cut -d. -f1)"
+          MINOR="$(echo "$GVER" | cut -d. -f2)"
+          if [ "${MAJOR:-0}" -lt 8 ] || { [ "${MAJOR:-0}" -eq 8 ] && [ "${MINOR:-0}" -lt 9 ]; }; then
+            if ! curl -fsSL -o "$RUNNER_TEMP/gradle.zip" "https://services.gradle.org/distributions/gradle-8.10.2-bin.zip"; then
+              echo "::error title=Gradle download failed::Could not download gradle-8.10.2-bin.zip"
+              exit 1
+            fi
+            unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
+            GRADLE_BIN="$RUNNER_TEMP/gradle-8.10.2/bin/gradle"
+          fi
+          echo "GRADLE_BIN=${GRADLE_BIN}" >> "$GITHUB_ENV"
+          echo "::notice title=Gradle Selected::${GRADLE_BIN} ($("$GRADLE_BIN" --version | grep -E '^Gradle '))"
+
+      - name: Build native Android debug APK (Kotlin + CMake/NDK + GLSL + Rust)
+        run: |
+          set -euo pipefail
+          if ! "$GRADLE_BIN" -p android :app:assembleDebug --no-daemon --stacktrace > "$RUNNER_TEMP/gradle_build.log" 2>&1; then
+            echo "::error title=Gradle Build Failed::$(tail -n 35 "$RUNNER_TEMP/gradle_build.log" | tr '\n' ' ')"
+            cat "$RUNNER_TEMP/gradle_build.log"; exit 1
+          fi
+          mkdir -p exports/android
+          cp android/app/build/outputs/apk/debug/app-debug.apk exports/android/InfiniteRealms-native-debug.apk
+
+          SDK_DIR="${ANDROID_HOME}"
+          BT_DIR="$(find "$SDK_DIR/build-tools" -maxdepth 1 -mindepth 1 -type d | sort -V | tail -n 1)"
+          "$BT_DIR/apksigner" verify exports/android/InfiniteRealms-native-debug.apk
+          APK_SZ="$(du -sh exports/android/InfiniteRealms-native-debug.apk | cut -f1)"
+          APK_SHA="$(sha256sum exports/android/InfiniteRealms-native-debug.apk | awk '{print $1}')"
+          APK_LIBS="$(unzip -l exports/android/InfiniteRealms-native-debug.apk | grep 'lib/arm64-v8a/' | awk '{print $4}' | tr '\n' ' ' || true)"
+          echo "$APK_LIBS" | grep -q "libir_engine.so"
+          echo "$APK_LIBS" | grep -q "libinfinite_realms_core.so"
+          if echo "$APK_LIBS" | grep -qi "godot"; then
+            echo "::error title=Godot Found In APK::${APK_LIBS}"
+            exit 1
+          fi
+          echo "::notice title=Android Native APK::OK size=${APK_SZ} sha256=${APK_SHA} libs=[${APK_LIBS}]"
+
+          # Deep ELF inspection of native libraries inside APK
+          rm -rf "$RUNNER_TEMP/apk_inspect"
+          mkdir -p "$RUNNER_TEMP/apk_inspect"
+          unzip -q -o exports/android/InfiniteRealms-native-debug.apk -d "$RUNNER_TEMP/apk_inspect"
+          READELF="$(find "$SDK_DIR/ndk/$IR_NDK_VERSION/toolchains/llvm/prebuilt" -name 'llvm-readelf' | head -n 1 || command -v readelf)"
+          for so in libinfinite_realms_core.so libir_engine.so; do
+            SO_PATH="$RUNNER_TEMP/apk_inspect/lib/arm64-v8a/$so"
+            DYN="$("$READELF" -d "$SO_PATH")"
+            SONAME="$(echo "$DYN" | grep '(SONAME)' | sed 's/.*\[\(.*\)\].*/\1/' || true)"
+            NEEDED="$(echo "$DYN" | grep '(NEEDED)' | sed 's/.*\[\(.*\)\].*/\1/' | tr '\n' ' ' || true)"
+            ALIGNS="$("$READELF" -l "$SO_PATH" | awk '/LOAD/{getline; print}' | tr -s ' ' | tr '\n' ' ' || true)"
+            echo "::notice title=ELF ${so}::SONAME=[${SONAME}] NEEDED=[${NEEDED}] LOAD=[${ALIGNS}]"
+            if echo "$NEEDED" | grep -q '/'; then
+              echo "::error title=Bad DT_NEEDED Path (${so})::${NEEDED}"
+              exit 1
+            fi
+            if echo "$NEEDED" | grep -q 'libc++_shared.so'; then
+              echo "::error title=Unexpected libc++_shared (${so})::${NEEDED}"
+              exit 1
+            fi
+            if [ -z "$SONAME" ]; then
+              echo "::error title=Missing DT_SONAME (${so})::ELF has no SONAME"
+              exit 1
+            fi
+          done
+
+          # Verify APK manifest badging & DEX contains Kotlin entry classes
+          BADGING="$("$BT_DIR/aapt2" dump badging exports/android/InfiniteRealms-native-debug.apk | grep -E '^(package:|sdkVersion:|targetSdkVersion:|launchable-activity:|native-code:)' | tr '\n' ' ' || true)"
+          echo "::notice title=APK Badging::${BADGING}"
+          DEX_FILES="$(find "$RUNNER_TEMP/apk_inspect" -maxdepth 1 -name 'classes*.dex' | tr '\n' ' ')"
+          if [ -z "$DEX_FILES" ]; then
+            echo "::error title=Missing classes.dex::No DEX files inside APK"
+            exit 1
+          fi
+          if ! strings $DEX_FILES | grep -q 'Lcom/infiniterealms/game/MainActivity;'; then
+            echo "::error title=Missing MainActivity DEX::MainActivity not found in classes.dex"
+            exit 1
+          fi
+          if ! strings $DEX_FILES | grep -q 'Lcom/infiniterealms/game/NativeBridge;'; then
+            echo "::error title=Missing NativeBridge DEX::NativeBridge not found in classes.dex"
+            exit 1
+          fi
+          echo "::notice title=APK DEX Check::PASS (MainActivity & NativeBridge found in $(echo "$DEX_FILES" | wc -w) dex file(s))"
+
+      - name: Upload native Android debug APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: infinite-realms-android-debug-apk
+          path: exports/android/InfiniteRealms-native-debug.apk
+          retention-days: 14

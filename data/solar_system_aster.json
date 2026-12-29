@@ -1,0 +1,67 @@
+{
+  "system_name": "Aster",
+  "bodies": [
+    {
+      "id": 0,
+      "name": "Aster",
+      "kind": "star",
+      "radius_km": 696000,
+      "orbit_radius_km": 0,
+      "orbit_period_s": 0,
+      "surface_gravity_m_s2": 274.0,
+      "atmosphere_top_km": 0,
+      "breathable": false,
+      "landable": false
+    },
+    {
+      "id": 1,
+      "name": "Varuna-Minor",
+      "kind": "planet",
+      "radius_km": 4200,
+      "orbit_radius_km": 149000000,
+      "orbit_period_s": 86400,
+      "surface_gravity_m_s2": 9.4,
+      "atmosphere_top_km": 80,
+      "breathable": true,
+      "landable": true
+    },
+    {
+      "id": 2,
+      "name": "Khoros Moon",
+      "kind": "moon",
+      "parent_id": 1,
+      "radius_km": 1100,
+      "orbit_radius_km": 180000,
+      "orbit_period_s": 14400,
+      "surface_gravity_m_s2": 1.8,
+      "atmosphere_top_km": 0,
+      "breathable": false,
+      "landable": true
+    },
+    {
+      "id": 3,
+      "name": "Tamsa-IV",
+      "kind": "planet",
+      "radius_km": 3100,
+      "orbit_radius_km": 228000000,
+      "orbit_period_s": 155520,
+      "surface_gravity_m_s2": 6.8,
+      "atmosphere_top_km": 45,
+      "breathable": false,
+      "landable": true
+    },
+    {
+      "id": 4,
+      "name": "Tessaract Station",
+      "kind": "station",
+      "parent_id": 1,
+      "radius_km": 0.4,
+      "orbit_radius_km": 4650,
+      "orbit_period_s": 5400,
+      "surface_gravity_m_s2": 0.0,
+      "atmosphere_top_km": 0,
+      "breathable": true,
+      "landable": true
+    }
+  ]
+}

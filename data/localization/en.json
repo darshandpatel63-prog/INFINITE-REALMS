@@ -1,0 +1,33 @@
+{
+  "locale": "en",
+  "strings": {
+    "ui.play_guest": "Play (guest)",
+    "ui.title": "INFINITE REALMS",
+    "ui.continue": "Continue",
+    "ui.settings": "Settings",
+    "ui.save_slot": "Save Slot {slot}",
+    "ui.backup_recovered": "Recovered save from backup (primary file preserved).",
+    "ui.interact_prompt": "[E] {action}",
+    "ui.interact.pickup": "Pick up {item}",
+    "ui.interact.open": "Open {target}",
+    "ui.interact.talk": "Talk to {npc}",
+    "ui.camera.toggle": "Camera",
+    "ui.skip_intro": "Skip Intro",
+    "ui.hints_toggle": "Onboarding Hints",
+    "ui.retry_mission": "Retry Mission",
+    "ui.reward_title": "Mission Complete",
+    "ui.mode.campaign": "Campaign",
+    "ui.mode.tdm": "Team Deathmatch (4v4)",
+    "ui.mode.arena": "Compact Arena",
+    "ui.mode.dropin": "Drop-In Survival",
+    "mission.silent_relay.title": "Silent Relay",
+    "mission.beyond_the_relay.title": "Beyond the Relay",
+    "body.varuna_minor": "Varuna-Minor",
+    "body.tessaract_station": "Tessaract Station",
+    "body.selene_shard": "Khoros Moon",
+    "body.arid_world": "Tamsa-IV",
+    "npc.mira_kest": "Mira Kest",
+    "npc.oro": "ORO",
+    "craft.kite": "Kite"
+  }
+}
