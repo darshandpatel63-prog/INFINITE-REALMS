@@ -10,6 +10,7 @@ use std::os::raw::c_char;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 
+pub mod combat;
 pub mod movement;
 pub mod rng;
 pub mod save;

@@ -36,4 +36,9 @@ Updated alongside every task commit per `docs/AI_WORK_INSTRUCTIONS/HALF_GAME.md`
 ## Phase 3 — Survival and Building
 | Task | Description | Status | Commit | Notes |
 |---|---|---|---|---|
-| 3.1–3.6 | Rust inventory property tests, gathering respawn, 20 recipes, vitals, grid building, 3 crops | VERIFIED (Rust 20/20 + Python data validator); 3D UI runtime UNVERIFIED | pending | `core/src/survival.rs`, `data/recipes.json` (20 recipes), `data/crops.json` (3 crops) |
+| 3.1–3.6 | Rust inventory property tests, gathering respawn, 20 recipes, vitals, grid building, 3 crops | VERIFIED (Rust 20/20 + Python data validator); 3D UI runtime UNVERIFIED | `c6525c0` | `core/src/survival.rs`, `data/recipes.json` (20 recipes), `data/crops.json` (3 crops) |
+
+## Phase 4 — Combat and Modes
+| Task | Description | Status | Commit | Notes |
+|---|---|---|---|---|
+| 4.1–4.7 | Non-graphic energy tools, hit/cover/shield rules, fair Bot AI FSM, TDM 4v4, Compact Arena, Drop-In Survival, isolated mode loadouts | VERIFIED (Rust 23/23); 3D combat scenes/HUD UNVERIFIED | pending | `core/src/combat.rs`; accessibility settings in `GameSettings.cs` |
