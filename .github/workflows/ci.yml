@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, "ci-probe-*"]
+    branches: [main, "half-game", "ci-probe-*"]
   pull_request:
     branches: [main]
 
@@ -14,17 +14,12 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  GODOT_VERSION: "4.8-stable"
-  GODOT_TEMPLATE_DIR: "4.8.stable.mono"
-  GODOT_ARCHIVE: "Godot_v4.8-stable_mono_linux_x86_64.zip"
-  GODOT_TEMPLATES_ARCHIVE: "Godot_v4.8-stable_mono_export_templates.tpz"
   DOTNET_CLI_TELEMETRY_OPTOUT: "1"
   DOTNET_NOLOGO: "1"
-  EXPECTED_CORE_CHECK: "CORE_OK abi=1 rc=0 health=13943244663511787050 seed=17036721771808058435"
 
 jobs:
   repo-hygiene:
-    name: Repository hygiene & secret scan
+    name: Repository hygiene, zero-Godot check & data validation
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
@@ -39,13 +34,28 @@ jobs:
             echo "$BAD_FILES"
             exit 1
           fi
-          echo "OK: no forbidden secret/key files tracked."
+          echo "::notice title=Secret Scan::OK (no forbidden key/secret files tracked)"
 
-      - name: Validate JSON data schemas (missions, localization, recipes, crops, bodies)
-        run: python3 tools/validate_data.py
+      - name: Enforce zero Godot engine/SDK references in active code
+        run: |
+          set -euo pipefail
+          GODOT_HITS="$(git ls-files engine android shaders core scripts tools apps | xargs -r grep -inE 'godot-cpp|godotengine|Godot\.NET\.Sdk|libgodot|project\.godot|\.gdshader' || true)"
+          if [ -n "$GODOT_HITS" ]; then
+            echo "::error title=Godot Reference Found::${GODOT_HITS}"
+            exit 1
+          fi
+          echo "::notice title=Zero-Godot Check::PASS (no Godot engine/SDK references in active code)"
+
+      - name: Validate JSON data schemas & shader embed dry-run
+        run: |
+          set -euo pipefail
+          DATA_OUT="$(python3 tools/validate_data.py)"
+          echo "::notice title=Data Validation::${DATA_OUT}"
+          EMB_OUT="$(python3 tools/embed_shaders.py --shader-dir shaders --output "$RUNNER_TEMP/embedded_shaders.hpp")"
+          echo "::notice title=Shader Embed::${EMB_OUT}"
 
   rust-core:
-    name: Rust core tests, C ABI & cross-compiles
+    name: Rust core tests, C99 ABI & cross-compiles
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
@@ -63,7 +73,10 @@ jobs:
         run: |
           set -euo pipefail
           cargo fmt --manifest-path core/Cargo.toml -- --check
-          cargo test --manifest-path core/Cargo.toml
+          TEST_OUT="$(cargo test --manifest-path core/Cargo.toml 2>&1)"
+          echo "$TEST_OUT"
+          SUMMARY="$(echo "$TEST_OUT" | grep -E 'test result:' | tail -n 1 || true)"
+          echo "::notice title=Rust Unit Tests::${SUMMARY}"
 
       - name: Build Linux x86_64 cdylib & run C99 ABI test
         run: |
@@ -82,7 +95,6 @@ jobs:
           mkdir -p native_dist/linux-x86_64 native_dist/android-arm64 native_dist/windows-x86_64
           cp core/target/release/libinfinite_realms_core.so native_dist/linux-x86_64/
 
-          # Android arm64-v8a via preinstalled runner NDK
           SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           NDK_DIR="$(find "$SDK_DIR/ndk" -maxdepth 1 -mindepth 1 -type d 2>/dev/null | sort -V | tail -n 1 || true)"
           if [ -z "$NDK_DIR" ]; then
@@ -99,7 +111,6 @@ jobs:
             cargo build --manifest-path core/Cargo.toml --release --target aarch64-linux-android
           cp core/target/aarch64-linux-android/release/libinfinite_realms_core.so native_dist/android-arm64/
 
-          # Windows x86_64 via mingw-w64 (install if missing)
           if ! command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1; then
             sudo apt-get update -qq && sudo apt-get install -y -qq gcc-mingw-w64-x86-64
           fi
@@ -115,44 +126,66 @@ jobs:
           path: native_dist/
           retention-days: 7
 
-  cpp-terrain-mesh:
-    name: C++ GDExtension unit tests & Linux build
+  c-cpp-tests:
+    name: C99 joystick bridge & C++20 terrain math tests
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Build and run standalone C++ unit tests
+      - name: Configure, build & run C/C++ unit tests
         run: |
           set -euo pipefail
-          cmake -S modules/terrain_mesh -B "$RUNNER_TEMP/cpp_test" -DCMAKE_BUILD_TYPE=Release
-          cmake --build "$RUNNER_TEMP/cpp_test"
-          ctest --test-dir "$RUNNER_TEMP/cpp_test" --output-on-failure
-          OUT="$("$RUNNER_TEMP/cpp_test/test_terrain_mesh")"
-          echo "::notice title=C++ Terrain Unit Test::${OUT}"
+          cmake -S engine -B "$RUNNER_TEMP/engine_tests" -DCMAKE_BUILD_TYPE=Release -DIR_BUILD_DESKTOP=OFF -DIR_BUILD_TESTS=ON
+          cmake --build "$RUNNER_TEMP/engine_tests" -j"$(nproc)"
+          ctest --test-dir "$RUNNER_TEMP/engine_tests" --output-on-failure
+          JOUT="$("$RUNNER_TEMP/engine_tests/ir_joystick_test")"
+          TOUT="$("$RUNNER_TEMP/engine_tests/ir_terrain_test")"
+          echo "::notice title=C99 Joystick Test::${JOUT}"
+          echo "::notice title=C++20 Terrain Test::${TOUT}"
 
-      - name: Build GDExtension against godot-cpp 10.0.1-stable
+  dotnet-tools:
+    name: Pure C# (.NET 10) data validator tool
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Build and run InfiniteRealms.Tools
         run: |
           set -euo pipefail
-          git clone --depth 1 --branch 10.0.1-stable https://github.com/godotengine/godot-cpp.git "$RUNNER_TEMP/godot-cpp"
-          if ! cmake -S modules/terrain_mesh -B "$RUNNER_TEMP/cpp_gdext" \
-            -DCMAKE_BUILD_TYPE=Debug \
-            -DIR_BUILD_TESTS=OFF \
-            -DIR_BUILD_GDEXT=ON \
-            -DGODOTCPP_API_VERSION=4.8 \
-            -DGODOT_CPP_DIR="$RUNNER_TEMP/godot-cpp" > "$RUNNER_TEMP/cmake_cfg.log" 2>&1; then
-            echo "::error title=GDExtension cmake configure failed::$(tail -n 20 "$RUNNER_TEMP/cmake_cfg.log" | tr '\n' ' ')"
-            cat "$RUNNER_TEMP/cmake_cfg.log"; exit 1
-          fi
-          if ! cmake --build "$RUNNER_TEMP/cpp_gdext" -j"$(nproc)" > "$RUNNER_TEMP/cmake_build.log" 2>&1; then
-            echo "::error title=GDExtension build failed::$(tail -n 25 "$RUNNER_TEMP/cmake_build.log" | tr '\n' ' ')"
-            cat "$RUNNER_TEMP/cmake_build.log"; exit 1
-          fi
-          SO_PATH="$(find "$RUNNER_TEMP/cpp_gdext" -maxdepth 2 -name 'libir_terrain_mesh*.so' | head -n 1 || true)"
-          echo "::notice title=GDExtension Built::${SO_PATH} ($(du -sh "$SO_PATH" | cut -f1))"
+          dotnet build tools/InfiniteRealms.Tools/InfiniteRealms.Tools.csproj -c Release --nologo
+          COUT="$(dotnet run --project tools/InfiniteRealms.Tools/InfiniteRealms.Tools.csproj -c Release --no-build -- data)"
+          echo "::notice title=C# Tools Validator::${COUT}"
 
-  godot-dotnet-smoke:
-    name: Godot 4.8 (.NET) build & headless smoke
+  flutter-dashboard:
+    name: Dart/Flutter companion dashboard analyze & test
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
+        with:
+          channel: stable
+
+      - name: Analyze & test companion dashboard
+        working-directory: apps/dashboard
+        run: |
+          set -euo pipefail
+          flutter pub get
+          flutter analyze
+          flutter test
+          echo "::notice title=Flutter Dashboard::PASS (flutter analyze + flutter test)"
+
+  native-engine-screenshots:
+    name: Native C++20/GLSL G1 autotest & real screenshots
     needs: [rust-core]
     runs-on: ubuntu-24.04
     steps:
@@ -165,185 +198,69 @@ jobs:
           name: rust-core-natives
           path: native_dist/
 
-      - name: Setup .NET 10 SDK
-        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
-        with:
-          dotnet-version: "10.0.x"
-
-      - name: Download and verify Godot 4.8-stable (.NET)
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/godot"
-          cd "$RUNNER_TEMP/godot"
-          BASE="https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}"
-          curl -fsSL -o SHA512-SUMS.txt "${BASE}/SHA512-SUMS.txt"
-          curl -fsSL -o "${GODOT_ARCHIVE}" "${BASE}/${GODOT_ARCHIVE}"
-          tr -d '\r' < SHA512-SUMS.txt | grep -E "[[:space:]]${GODOT_ARCHIVE}\$" > expected.sha512
-          echo "::notice title=Godot SHA512::$(cat expected.sha512)"
-          sha512sum -c expected.sha512
-          unzip -q "${GODOT_ARCHIVE}"
-          GODOT_EXE="$(realpath "$(find . -maxdepth 3 -type f -name 'Godot_v*.x86_64' | head -n 1)")"
-          chmod +x "$GODOT_EXE"
-          echo "GODOT_EXE=$GODOT_EXE" >> "$GITHUB_ENV"
-          echo "::notice title=Godot Version::$("$GODOT_EXE" --version)"
-
-      - name: Build C# solution
-        working-directory: game
-        run: |
-          set -euo pipefail
-          dotnet restore InfiniteRealms.csproj > "$RUNNER_TEMP/dotnet_restore.log" 2>&1 || {
-            echo "::error title=dotnet restore failed::$(tail -n 15 "$RUNNER_TEMP/dotnet_restore.log" | tr '\n' ' ')"
-            cat "$RUNNER_TEMP/dotnet_restore.log"; exit 1;
-          }
-          dotnet build InfiniteRealms.csproj --configuration Debug --no-restore > "$RUNNER_TEMP/dotnet_build.log" 2>&1 || {
-            echo "::error title=dotnet build failed::$(tail -n 20 "$RUNNER_TEMP/dotnet_build.log" | tr '\n' ' ')"
-            cat "$RUNNER_TEMP/dotnet_build.log"; exit 1;
-          }
-          cat "$RUNNER_TEMP/dotnet_build.log"
-
-      - name: Headless Godot import
-        run: |
-          set -euo pipefail
-          "$GODOT_EXE" --headless --path game --import --quit > "$RUNNER_TEMP/godot_import.log" 2>&1 || {
-            echo "::error title=godot import failed::$(tail -n 20 "$RUNNER_TEMP/godot_import.log" | tr '\n' ' ')"
-            cat "$RUNNER_TEMP/godot_import.log"; exit 1;
-          }
-
-      - name: Headless Godot smoke run (with Rust core P/Invoke)
-        run: |
-          set -euo pipefail
-          LD_LIBRARY_PATH="$(pwd)/native_dist/linux-x86_64:${LD_LIBRARY_PATH:-}" \
-            "$GODOT_EXE" --headless --path game --quit-after 60 > "$RUNNER_TEMP/godot_run.log" 2>&1 || {
-            echo "::error title=godot smoke exit nonzero::$(tail -n 20 "$RUNNER_TEMP/godot_run.log" | tr '\n' ' ')"
-            cat "$RUNNER_TEMP/godot_run.log"; exit 1;
-          }
-          cat "$RUNNER_TEMP/godot_run.log"
-          grep -F "INFINITE REALMS — Phase 0 Task 0.2 Boot" "$RUNNER_TEMP/godot_run.log"
-          grep -F "$EXPECTED_CORE_CHECK" "$RUNNER_TEMP/godot_run.log" || {
-            echo "::error title=Rust core check failed::$(tail -n 25 "$RUNNER_TEMP/godot_run.log" | tr '\n' ' ')"
-            exit 1
-          }
-          if grep -nE "SCRIPT ERROR|^ERROR:" "$RUNNER_TEMP/godot_run.log"; then
-            echo "::error title=Godot runtime errors::$(grep -nE 'SCRIPT ERROR|^ERROR:' "$RUNNER_TEMP/godot_run.log" | head -n 10 | tr '\n' ' ')"
-            exit 1
-          fi
-          echo "::notice title=Godot Smoke + Rust FFI::PASS (${EXPECTED_CORE_CHECK})"
-
-  screenshot-autotest:
-    name: Scripted game autotest & screenshot capture (G1)
-    needs: [rust-core, godot-dotnet-smoke]
-    runs-on: ubuntu-24.04
-    env:
-      AUTOTEST_MODE: "g1"
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Download Rust native libraries
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: rust-core-natives
-          path: native_dist/
-
-      - name: Setup .NET 10 SDK
-        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
-        with:
-          dotnet-version: "10.0.x"
-
-      - name: Install virtual display & software rendering (Lavapipe Vulkan + llvmpipe GL)
+      - name: Install SDL2, Mesa OpenGL software rasterizer & Xvfb
         run: |
           set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y -qq xvfb mesa-vulkan-drivers libvulkan1 libgl1-mesa-dri
+          sudo apt-get install -y -qq libsdl2-dev libgl1-mesa-dev libgl1-mesa-dri mesa-utils xvfb
 
-      - name: Download and verify Godot 4.8-stable (.NET)
+      - name: Build native C++20 desktop engine (OpenGL 3.3 Core)
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/godot"
-          cd "$RUNNER_TEMP/godot"
-          BASE="https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}"
-          curl -fsSL -o SHA512-SUMS.txt "${BASE}/SHA512-SUMS.txt"
-          curl -fsSL -o "${GODOT_ARCHIVE}" "${BASE}/${GODOT_ARCHIVE}"
-          tr -d '\r' < SHA512-SUMS.txt | grep -E "[[:space:]]${GODOT_ARCHIVE}\$" > expected.sha512
-          sha512sum -c expected.sha512
-          unzip -q "${GODOT_ARCHIVE}"
-          GODOT_EXE="$(realpath "$(find . -maxdepth 3 -type f -name 'Godot_v*.x86_64' | head -n 1)")"
-          chmod +x "$GODOT_EXE"
-          echo "GODOT_EXE=$GODOT_EXE" >> "$GITHUB_ENV"
-
-      - name: Build C# solution & import project
-        run: |
-          set -euo pipefail
-          dotnet build game/InfiniteRealms.csproj --configuration Debug > "$RUNNER_TEMP/auto_build.log" 2>&1 || {
-            echo "::error title=Autotest dotnet build failed::$(tail -n 20 "$RUNNER_TEMP/auto_build.log" | tr '\n' ' ')"
-            cat "$RUNNER_TEMP/auto_build.log"; exit 1;
+          cmake -S engine -B "$RUNNER_TEMP/engine_desktop" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DIR_BUILD_DESKTOP=ON \
+            -DIR_BUILD_TESTS=OFF \
+            -DIR_RUST_CORE_DIR="$(pwd)/native_dist/linux-x86_64" > "$RUNNER_TEMP/cfg.log" 2>&1 || {
+              echo "::error title=Desktop cmake configure failed::$(tail -n 20 "$RUNNER_TEMP/cfg.log" | tr '\n' ' ')"
+              cat "$RUNNER_TEMP/cfg.log"; exit 1;
+            }
+          cmake --build "$RUNNER_TEMP/engine_desktop" -j"$(nproc)" > "$RUNNER_TEMP/build.log" 2>&1 || {
+            echo "::error title=Desktop build failed::$(tail -n 30 "$RUNNER_TEMP/build.log" | tr '\n' ' ')"
+            cat "$RUNNER_TEMP/build.log"; exit 1;
           }
-          "$GODOT_EXE" --headless --path game --import --quit > "$RUNNER_TEMP/auto_import.log" 2>&1 || {
-            echo "::error title=Autotest godot import failed::$(tail -n 20 "$RUNNER_TEMP/auto_import.log" | tr '\n' ' ')"
-            cat "$RUNNER_TEMP/auto_import.log"; exit 1;
-          }
+          echo "::notice title=Desktop Engine Build::OK ($(du -sh "$RUNNER_TEMP/engine_desktop/ir_engine_desktop" | cut -f1))"
 
-      - name: Run scripted autotest and capture screenshots
+      - name: Run G1 autotest under Xvfb + Mesa llvmpipe & verify 5 PNG screenshots
         run: |
           set -euo pipefail
-          SHOT_DIR="$GITHUB_WORKSPACE/artifacts/screenshots"
-          mkdir -p "$SHOT_DIR"
-          RUN_OK=0
-          RENDERER_USED="vulkan-lavapipe"
-          LOG_USED="$RUNNER_TEMP/autotest_vulkan.log"
-
-          # Approach 1: Vulkan mobile renderer via Mesa Lavapipe
-          if timeout 180 env LIBGL_ALWAYS_SOFTWARE=1 LD_LIBRARY_PATH="$(pwd)/native_dist/linux-x86_64:${LD_LIBRARY_PATH:-}" \
-            xvfb-run -a -s "-screen 0 1280x720x24" \
-            "$GODOT_EXE" --path game --resolution 1280x720 -- --autotest="${AUTOTEST_MODE}" --screenshot-dir="$SHOT_DIR" \
-            > "$RUNNER_TEMP/autotest_vulkan.log" 2>&1; then
-            if grep -q "AUTOTEST_PASS" "$RUNNER_TEMP/autotest_vulkan.log"; then
-              RUN_OK=1
-            fi
-          fi
-
-          # Approach 2 fallback: OpenGL3 Compatibility via Mesa llvmpipe
-          if [ "$RUN_OK" -eq 0 ]; then
-            VULKAN_TAIL="$(tail -n 15 "$RUNNER_TEMP/autotest_vulkan.log" | tr '\n' ' ' || true)"
-            echo "::warning title=Lavapipe Vulkan attempt failed, trying llvmpipe opengl3::${VULKAN_TAIL}"
-            RENDERER_USED="opengl3-llvmpipe"
-            LOG_USED="$RUNNER_TEMP/autotest_gl.log"
-            rm -f "$SHOT_DIR"/*.png
-            if timeout 180 env LIBGL_ALWAYS_SOFTWARE=1 LD_LIBRARY_PATH="$(pwd)/native_dist/linux-x86_64:${LD_LIBRARY_PATH:-}" \
+          mkdir -p "$RUNNER_TEMP/ppm" ci_screenshots
+          if ! LIBGL_ALWAYS_SOFTWARE=1 MESA_GL_VERSION_OVERRIDE=3.3 MESA_GLSL_VERSION_OVERRIDE=330 \
+              LD_LIBRARY_PATH="$(pwd)/native_dist/linux-x86_64:${LD_LIBRARY_PATH:-}" \
               xvfb-run -a -s "-screen 0 1280x720x24" \
-              "$GODOT_EXE" --path game --rendering-driver opengl3 --resolution 1280x720 -- --autotest="${AUTOTEST_MODE}" --screenshot-dir="$SHOT_DIR" \
-              > "$RUNNER_TEMP/autotest_gl.log" 2>&1; then
-              if grep -q "AUTOTEST_PASS" "$RUNNER_TEMP/autotest_gl.log"; then
-                RUN_OK=1
-              fi
-            fi
+              "$RUNNER_TEMP/engine_desktop/ir_engine_desktop" \
+              --autotest=g1 --shot-dir="$RUNNER_TEMP/ppm" --width=1280 --height=720 \
+              > "$RUNNER_TEMP/autotest.log" 2>&1; then
+            echo "::error title=G1 Autotest Failed::$(tail -n 25 "$RUNNER_TEMP/autotest.log" | tr '\n' ' ')"
+            cat "$RUNNER_TEMP/autotest.log"; exit 1
           fi
-
-          if [ "$RUN_OK" -eq 0 ]; then
-            FAIL_TAIL="$(grep -E 'AUTOTEST_FAIL|ERROR:|SCRIPT ERROR' "$LOG_USED" 2>/dev/null | head -n 12 | tr '\n' ' ' || true)"
-            if [ -z "$FAIL_TAIL" ]; then FAIL_TAIL="$(tail -n 20 "$LOG_USED" 2>/dev/null | tr '\n' ' ' || true)"; fi
-            echo "::error title=Screenshot autotest failed::${FAIL_TAIL}"
+          cat "$RUNNER_TEMP/autotest.log"
+          PASS_LINE="$(grep -F 'AUTOTEST_PASS [g1]:' "$RUNNER_TEMP/autotest.log" || true)"
+          if [ -z "$PASS_LINE" ]; then
+            echo "::error title=G1 Autotest Missing Pass Line::$(tail -n 20 "$RUNNER_TEMP/autotest.log" | tr '\n' ' ')"
             exit 1
           fi
+          echo "::notice title=G1 Autotest::${PASS_LINE}"
 
-          PASS_LINE="$(grep 'AUTOTEST_PASS' "$LOG_USED" | tail -n 1)"
-          echo "::notice title=Autotest Result (${RENDERER_USED})::${PASS_LINE}"
-          for f in g1_start_screen.png g1_world_3p.png g1_world_1p.png g1_settings.png; do
-            test -f "$SHOT_DIR/$f" || { echo "::error::Missing required screenshot $f"; exit 1; }
+          for name in g1_start_screen g1_world_3p g1_world_joystick g1_world_1p g1_settings; do
+            PPM="$RUNNER_TEMP/ppm/${name}.ppm"
+            PNG="ci_screenshots/${name}.png"
+            python3 tools/ppm_to_png.py "$PPM" "$PNG"
+            CHK="$(python3 tools/check_screenshot.py "$PNG")"
+            echo "$CHK"
+            echo "::notice title=PNG ${name}::${CHK}"
           done
-          CHECK_OUT="$(python3 tools/check_screenshot.py "$SHOT_DIR"/g1_*.png | tr '\n' ' | ')"
-          echo "::notice title=Screenshots Verified::${CHECK_OUT}"
 
-      - name: Upload screenshot artifact
+      - name: Upload verified CI screenshots
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ci-screenshots
-          path: artifacts/screenshots/
+          path: ci_screenshots/*.png
           retention-days: 14
 
-  export-builds:
-    name: Export Linux, Windows & Android debug APK
-    needs: [repo-hygiene, rust-core, godot-dotnet-smoke]
+  android-native-apk:
+    name: Native Kotlin/NDK Android APK (arm64-v8a, zero Godot)
+    needs: [rust-core]
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
@@ -355,159 +272,73 @@ jobs:
           name: rust-core-natives
           path: native_dist/
 
-      - name: Setup .NET 10 SDK
-        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
-        with:
-          dotnet-version: "10.0.x"
-
-      - name: Download Godot 4.8-stable (.NET) + export templates
+      - name: Stage Rust arm64-v8a library & prepare Android SDK/Gradle
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/godot" "$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_DIR}" "$HOME/.config/godot"
-          cd "$RUNNER_TEMP/godot"
-          BASE="https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}"
-          curl -fsSL -o SHA512-SUMS.txt "${BASE}/SHA512-SUMS.txt"
-          curl -fsSL -o "${GODOT_ARCHIVE}" "${BASE}/${GODOT_ARCHIVE}"
-          curl -fsSL -o "${GODOT_TEMPLATES_ARCHIVE}" "${BASE}/${GODOT_TEMPLATES_ARCHIVE}"
-          tr -d '\r' < SHA512-SUMS.txt | grep -E "[[:space:]](${GODOT_ARCHIVE}|${GODOT_TEMPLATES_ARCHIVE})\$" > expected.sha512
-          echo "::notice title=Templates SHA512::$(grep "${GODOT_TEMPLATES_ARCHIVE}" expected.sha512)"
-          sha512sum -c expected.sha512
-          unzip -q "${GODOT_ARCHIVE}"
-          GODOT_EXE="$(realpath "$(find . -maxdepth 3 -type f -name 'Godot_v*.x86_64' | head -n 1)")"
-          chmod +x "$GODOT_EXE"
-          echo "GODOT_EXE=$GODOT_EXE" >> "$GITHUB_ENV"
-          mkdir -p tpl
-          unzip -q "${GODOT_TEMPLATES_ARCHIVE}" -d tpl
-          mv tpl/templates/* "$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_DIR}/"
+          mkdir -p android/app/src/main/jniLibs/arm64-v8a
+          cp native_dist/android-arm64/libinfinite_realms_core.so android/app/src/main/jniLibs/arm64-v8a/
 
-      - name: Prepare ephemeral debug keystore & Godot editor settings for Android
-        run: |
-          set -euo pipefail
           SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          JAVA_DIR="${JAVA_HOME:-$(dirname "$(dirname "$(readlink -f "$(which javac)")")")}"
-          KEYSTORE_PATH="$RUNNER_TEMP/debug.keystore"
-          keytool -genkeypair -v -storetype PKCS12 \
-            -keystore "$KEYSTORE_PATH" \
-            -storepass android -keypass android \
-            -alias androiddebugkey \
-            -keyalg RSA -keysize 2048 -validity 365 \
-            -dname "CN=Android Debug,O=InfiniteRealmsCI,C=US" >/dev/null 2>&1
-          cat > "$HOME/.config/godot/editor_settings-4.8.tres" <<EOF
-          [gd_resource type="EditorSettings" format=3]
+          NDK_DIR="$(find "$SDK_DIR/ndk" -maxdepth 1 -mindepth 1 -type d | sort -V | tail -n 1)"
+          NDK_VER="$(basename "$NDK_DIR")"
+          echo "IR_NDK_VERSION=${NDK_VER}" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=${SDK_DIR}" >> "$GITHUB_ENV"
+          echo "::notice title=Android Build Env::SDK=${SDK_DIR} NDK=${NDK_VER}"
 
-          [resource]
-          export/android/android_sdk_path = "${SDK_DIR}"
-          export/android/java_sdk_path = "${JAVA_DIR}"
-          export/android/debug_keystore = "${KEYSTORE_PATH}"
-          export/android/debug_keystore_user = "androiddebugkey"
-          export/android/debug_keystore_pass = "android"
-          EOF
-
-      - name: Build C# solution & headless import
-        run: |
-          set -euo pipefail
-          dotnet build game/InfiniteRealms.csproj --configuration Debug > "$RUNNER_TEMP/dotnet_build.log" 2>&1 || {
-            echo "::error title=dotnet build failed::$(tail -n 20 "$RUNNER_TEMP/dotnet_build.log" | tr '\n' ' ')"
-            cat "$RUNNER_TEMP/dotnet_build.log"; exit 1;
-          }
-          "$GODOT_EXE" --headless --path game --import --quit > "$RUNNER_TEMP/import.log" 2>&1 || {
-            echo "::error title=Export import failed::$(tail -n 25 "$RUNNER_TEMP/import.log" | tr '\n' ' ')"
-            cat "$RUNNER_TEMP/import.log"; exit 1;
-          }
-          mkdir -p exports/linux exports/windows exports/android
-
-      - name: Export Linux debug build & bundle Rust core
-        run: |
-          set -euo pipefail
-          "$GODOT_EXE" --headless --path game --export-debug "Linux" "../exports/linux/InfiniteRealms.x86_64" > "$RUNNER_TEMP/export_linux.log" 2>&1 || {
-            echo "::error title=Linux export failed::$(tail -n 25 "$RUNNER_TEMP/export_linux.log" | tr '\n' ' ')"
-            cat "$RUNNER_TEMP/export_linux.log"; exit 1;
-          }
-          LINUX_DATA="$(find exports/linux -maxdepth 1 -type d -name 'data_*' | head -n 1 || true)"
-          if [ -z "$LINUX_DATA" ] || [ ! -f "$LINUX_DATA/InfiniteRealms.dll" ]; then
-            echo "::error title=Linux export missing .NET assembly::$(ls -la exports/linux | tr '\n' ' ')"
-            exit 1
+          SDKMGR="$(command -v sdkmanager || find "$SDK_DIR/cmdline-tools" -name sdkmanager | sort -V | tail -n 1)"
+          yes | "$SDKMGR" --sdk_root="$SDK_DIR" --licenses > /dev/null 2>&1 || true
+          if [ ! -d "$SDK_DIR/cmake/3.22.1" ]; then
+            yes | "$SDKMGR" --sdk_root="$SDK_DIR" "cmake;3.22.1" > /dev/null 2>&1
           fi
-          cp native_dist/linux-x86_64/libinfinite_realms_core.so "$LINUX_DATA/"
-          cp native_dist/linux-x86_64/libinfinite_realms_core.so exports/linux/
-          echo "::notice title=Linux Export::OK ($(du -sh exports/linux | cut -f1)) bundled libinfinite_realms_core.so"
-
-      - name: Export Windows debug build & bundle Rust core
-        run: |
-          set -euo pipefail
-          "$GODOT_EXE" --headless --path game --export-debug "Windows Desktop" "../exports/windows/InfiniteRealms.exe" > "$RUNNER_TEMP/export_windows.log" 2>&1 || {
-            echo "::error title=Windows export failed::$(tail -n 25 "$RUNNER_TEMP/export_windows.log" | tr '\n' ' ')"
-            cat "$RUNNER_TEMP/export_windows.log"; exit 1;
-          }
-          WIN_DATA="$(find exports/windows -maxdepth 1 -type d -name 'data_*' | head -n 1 || true)"
-          if [ -z "$WIN_DATA" ] || [ ! -f "$WIN_DATA/InfiniteRealms.dll" ]; then
-            echo "::error title=Windows export missing .NET assembly::$(ls -la exports/windows | tr '\n' ' ')"
-            exit 1
+          if [ ! -d "$SDK_DIR/platforms/android-35" ]; then
+            yes | "$SDKMGR" --sdk_root="$SDK_DIR" "platforms;android-35" > /dev/null 2>&1
           fi
-          cp native_dist/windows-x86_64/infinite_realms_core.dll "$WIN_DATA/"
-          cp native_dist/windows-x86_64/infinite_realms_core.dll exports/windows/
-          echo "::notice title=Windows Export::OK ($(du -sh exports/windows | cut -f1)) bundled infinite_realms_core.dll"
 
-      - name: Export Android debug APK & inject arm64 Rust core
+          # Ensure Gradle >= 8.9 for AGP 8.7.3
+          GRADLE_BIN="gradle"
+          if command -v gradle >/dev/null 2>&1; then
+            GVER="$(gradle --version | grep -E '^Gradle ' | awk '{print $2}' || echo '0')"
+            echo "Found system Gradle: $GVER"
+          else
+            GVER="0"
+          fi
+          MAJOR="$(echo "$GVER" | cut -d. -f1)"
+          MINOR="$(echo "$GVER" | cut -d. -f2)"
+          if [ "${MAJOR:-0}" -lt 8 ] || { [ "${MAJOR:-0}" -eq 8 ] && [ "${MINOR:-0}" -lt 9 ]; }; then
+            curl -fsSL -o "$RUNNER_TEMP/gradle.zip" "https://services.gradle.org/distributions/gradle-8.10.2-bin.zip"
+            unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
+            GRADLE_BIN="$RUNNER_TEMP/gradle-8.10.2/bin/gradle"
+          fi
+          echo "GRADLE_BIN=${GRADLE_BIN}" >> "$GITHUB_ENV"
+          echo "::notice title=Gradle Selected::${GRADLE_BIN} ($("$GRADLE_BIN" --version | grep -E '^Gradle '))"
+
+      - name: Build native Android debug APK (Kotlin + CMake/NDK + GLSL + Rust)
         run: |
           set -euo pipefail
-          "$GODOT_EXE" --headless --path game --export-debug "Android" "../exports/android/InfiniteRealms-debug.apk" > "$RUNNER_TEMP/export_android.log" 2>&1 || {
-            echo "::error title=Android export failed::$(tail -n 35 "$RUNNER_TEMP/export_android.log" | tr '\n' ' ')"
-            cat "$RUNNER_TEMP/export_android.log"; exit 1;
-          }
-          # Package Rust arm64-v8a cdylib into APK lib/arm64-v8a/ and re-sign with ephemeral debug keystore
-          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if ! "$GRADLE_BIN" -p android :app:assembleDebug --no-daemon --stacktrace > "$RUNNER_TEMP/gradle_build.log" 2>&1; then
+            echo "::error title=Gradle Build Failed::$(tail -n 35 "$RUNNER_TEMP/gradle_build.log" | tr '\n' ' ')"
+            cat "$RUNNER_TEMP/gradle_build.log"; exit 1
+          fi
+          mkdir -p exports/android
+          cp android/app/build/outputs/apk/debug/app-debug.apk exports/android/InfiniteRealms-native-debug.apk
+
+          SDK_DIR="${ANDROID_HOME}"
           BT_DIR="$(find "$SDK_DIR/build-tools" -maxdepth 1 -mindepth 1 -type d | sort -V | tail -n 1)"
-          mkdir -p "$RUNNER_TEMP/apk_inject/lib/arm64-v8a"
-          cp native_dist/android-arm64/libinfinite_realms_core.so "$RUNNER_TEMP/apk_inject/lib/arm64-v8a/"
-          (cd "$RUNNER_TEMP/apk_inject" && zip -q -r "$GITHUB_WORKSPACE/exports/android/InfiniteRealms-debug.apk" lib/arm64-v8a/libinfinite_realms_core.so)
-          rm -f "$RUNNER_TEMP/aligned.apk"
-          "$BT_DIR/zipalign" -f -p 4 exports/android/InfiniteRealms-debug.apk "$RUNNER_TEMP/aligned.apk"
-          "$BT_DIR/apksigner" sign \
-            --ks "$RUNNER_TEMP/debug.keystore" \
-            --ks-pass pass:android --key-pass pass:android \
-            --ks-key-alias androiddebugkey \
-            --out exports/android/InfiniteRealms-debug.apk \
-            "$RUNNER_TEMP/aligned.apk"
-          "$BT_DIR/apksigner" verify exports/android/InfiniteRealms-debug.apk
-          APK_SZ="$(du -sh exports/android/InfiniteRealms-debug.apk | cut -f1)"
-          APK_CHECK="$(unzip -l exports/android/InfiniteRealms-debug.apk | grep -E 'InfiniteRealms\.dll|libgodot_android\.so|libinfinite_realms_core\.so' | tr '\n' ' ' || true)"
-          echo "$APK_CHECK" | grep -q "InfiniteRealms.dll"
-          echo "$APK_CHECK" | grep -q "libinfinite_realms_core.so"
-          echo "::notice title=Android Export::OK (${APK_SZ}) verified contents: ${APK_CHECK}"
-
-      - name: Smoke-run exported Linux binary (verifies Rust core P/Invoke)
-        run: |
-          set -euo pipefail
-          chmod +x exports/linux/InfiniteRealms.x86_64
-          ./exports/linux/InfiniteRealms.x86_64 --headless --rendering-driver dummy --quit-after 30 > "$RUNNER_TEMP/run_linux_export.log" 2>&1 || {
-            echo "::error title=Linux exported binary failed::$(tail -n 25 "$RUNNER_TEMP/run_linux_export.log" | tr '\n' ' ')"
-            cat "$RUNNER_TEMP/run_linux_export.log"; exit 1;
-          }
-          grep -F "INFINITE REALMS — Phase 0 Task 0.2 Boot" "$RUNNER_TEMP/run_linux_export.log"
-          grep -F "$EXPECTED_CORE_CHECK" "$RUNNER_TEMP/run_linux_export.log" || {
-            echo "::error title=Linux export Rust core failed::$(tail -n 25 "$RUNNER_TEMP/run_linux_export.log" | tr '\n' ' ')"
+          "$BT_DIR/apksigner" verify exports/android/InfiniteRealms-native-debug.apk
+          APK_SZ="$(du -sh exports/android/InfiniteRealms-native-debug.apk | cut -f1)"
+          APK_SHA="$(sha256sum exports/android/InfiniteRealms-native-debug.apk | awk '{print $1}')"
+          APK_LIBS="$(unzip -l exports/android/InfiniteRealms-native-debug.apk | grep 'lib/arm64-v8a/' | awk '{print $4}' | tr '\n' ' ' || true)"
+          echo "$APK_LIBS" | grep -q "libir_engine.so"
+          echo "$APK_LIBS" | grep -q "libinfinite_realms_core.so"
+          if echo "$APK_LIBS" | grep -qi "godot"; then
+            echo "::error title=Godot Found In APK::${APK_LIBS}"
             exit 1
-          }
-          echo "::notice title=Linux Export Run::PASS (${EXPECTED_CORE_CHECK})"
+          fi
+          echo "::notice title=Android Native APK::OK size=${APK_SZ} sha256=${APK_SHA} libs=[${APK_LIBS}]"
 
-      - name: Upload Linux export artifact
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: infinite-realms-linux-debug
-          path: exports/linux/
-          retention-days: 7
-
-      - name: Upload Windows export artifact
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: infinite-realms-windows-debug
-          path: exports/windows/
-          retention-days: 7
-
-      - name: Upload Android debug APK artifact
+      - name: Upload native Android debug APK
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: infinite-realms-android-debug-apk
-          path: exports/android/InfiniteRealms-debug.apk
-          retention-days: 7
+          path: exports/android/InfiniteRealms-native-debug.apk
+          retention-days: 14

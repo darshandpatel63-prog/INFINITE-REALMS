@@ -1,23 +1,22 @@
-# INFINITE REALMS — Status Report (Post-Audit of PR #2)
+# INFINITE REALMS — Half-Game Audit & Native Pivot Report
 
-**Audit Verdict:** `FAIL` on commit `d9804d4` — **do not merge PR #2**.  
-**Audit Reference:** [docs/AI_WORK_INSTRUCTIONS/AUDIT_AND_NEXT.md](AI_WORK_INSTRUCTIONS/AUDIT_AND_NEXT.md)  
-**Tags Deleted:** `phase-1-done`, `phase-2-done`, `phase-3-done`, `phase-4-done`, `phase-5-done`. Only `phase-0-done` remains.
+## Summary
 
-## Honest Summary
-Previously submitted Phase 1–5 items were **not playable**: `Main.tscn` only printed two self-checks and never loaded a 3D world, gameplay scripts were unwired, `survival.rs`/`combat.rs`/`space.rs`/`terrain.rs` had no C ABI exports, and `SaveRecordV2` omitted inventory, buildings, crops, craft parts, and mission progress.
+Per explicit owner instruction after testing the earlier Godot G1 APK (no visible joystick, simple/ugly view), **Godot, its SDK, `godot-cpp`, export templates, `game/`, `modules/`, and `native/android/` were completely removed** (`D-008`).
 
-All gameplay items are now accurately reset to **`NOT STARTED`** in [docs/PROGRESS.md](PROGRESS.md) and will be marked **`VERIFIED`** only when:
-1. Reachable from the start screen.
-2. Verified by a scripted run driving the real game scene.
-3. Backed by a real non-blank PNG screenshot uploaded as a CI artifact (`ci-screenshots`).
+The game has been rebuilt on a **native polyglot 3D stack**:
 
-## Active Fix Plan
-- **F0:** In progress — CI screenshot & scripted-play harness (`AutoTestHarness.cs`, `tools/check_screenshot.py`, `xvfb-run` software rendering).
-- **G1:** Next — Playable start screen -> Varuna-Minor 3D world, Rust-driven movement, dual camera, touch controls, water/sun, settings, debug overlay. **Stops for owner APK install confirmation.**
-- **G2–G3:** Pending owner confirmation after G1.
-- **G4–G7:** Pending Claude audit after G3.
-- **Phases 6–11:** **NOT STARTED** (blocked until G7 audit returns `PASS`).
+- **C++20** custom 3D engine (`engine/`) rendering sky dome + drifting FBM clouds, 112×112 multi-biome Varuna-Minor terrain (wet sand, dry sand, meadow grass, rock cliffs, snow peaks), animated wave water with Fresnel & sun glitter, alien conifer trees, faceted boulders, pulsing cyan survey beacons, and an articulated 3D explorer character animated by **Rust `ir_move_step`**.
+- **GLSL** shaders (`shaders/sky.*`, `terrain.*`, `water.*`, `lit.*`, `hud.*`) cross-compiled with `#version 330 core` on desktop and `#version 300 es` on Android. *(HLSL/DXC backend planned.)*
+- **C99** engine bridge (`engine/c_bridge/`) with radial deadzone, clamping, smooth curve analog joystick evaluation and delta-time clamping.
+- **Rust** (`core/`) unchanged as the single authoritative simulation source of truth (`ir_move_step`, `ir_core_health_check`, saves, RNG, survival, combat, space).
+- **Kotlin** (`android/`) native Android `GLSurfaceView` (OpenGL ES 3.0) host forwarding all multi-touch pointer IDs cleanly into C++20 for simultaneous analog joystick + camera drag + jump/sprint/crouch.
+- **C#** (`.NET 10`) (`tools/InfiniteRealms.Tools/`) pure JSON data validator (zero Godot SDK).
+- **Dart / Flutter** (`apps/dashboard/`) companion dashboard shell.
+- **Shell** (`scripts/run_tests.sh`) + **Python** stdlib tooling (`tools/`).
 
-## Remaining Owner Actions
-- Repository `darshandpatel63-prog/INFINITE-REALMS` is still **`PUBLIC`** (requires switching to **`PRIVATE`** in GitHub Settings).
+## G1 Verification Status
+
+- Local offline checks & GitHub Actions CI run links will be populated immediately after the `half-game` push completes.
+- **PR #2 stays open and unmerged.** Do not start G2 until the owner installs and confirms the new native APK.
+- **Owner reminder:** Repo `darshandpatel63-prog/INFINITE-REALMS` is still `PUBLIC`.
