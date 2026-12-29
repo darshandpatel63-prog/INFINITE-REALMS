@@ -28,5 +28,8 @@ public partial class Boot : Node
         {
             GD.PushError($"CORE_LOAD_ERROR: {ex.GetType().Name}: {ex.Message}");
         }
+
+        IPlatformBridge bridge = new PlatformBridge();
+        GD.Print($"BRIDGE_OK adapter={bridge.AdapterName} ping={bridge.Ping()}");
     }
 }
