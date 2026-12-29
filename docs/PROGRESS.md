@@ -13,7 +13,17 @@ Updated alongside every task commit per `docs/AI_WORK_INSTRUCTIONS/HALF_GAME.md`
 | 0.7 | Save/load in Rust (schema, atomic, backup, migration) | VERIFIED (Rust + C ABI; phone runtime UNVERIFIED) | `3c3edf7` | `cargo test` (12/12) + C99 `test_abi` + `slot0_v1.irsv` fixture | Pass: CRC32, v1->v2 migration, atomic `.tmp`/`.bak`/rename, corrupt primary preserved | pushed to `half-game` | — | 0.8 |
 | 0.8 | 3D scene, camera, touch & keyboard | PARTIAL (CI compile/import; phone frame budget UNVERIFIED) | `a717d71` | Godot headless import + C# build in CI | `PocWorld.tscn`, `PocController.cs`, `terrain.gdshader` added | pushed to `half-game` | On-device FPS / touch ergonomics UNVERIFIED on VM | 0.9 |
 | 0.9 | Terrain streaming & large coordinates | PARTIAL (Rust 10k-step churn & origin-shift PASS; on-device 10-min profile UNVERIFIED) | `393d739` | `cargo test` (14/14) | Pass: bounded `(2R+1)^2` ring, exact 120 km double-precision origin shifting | pushed to `half-game` | On-device 10-min memory growth & GDExt terrain load UNVERIFIED on VM | 0.10 |
-| 0.10 | Dart/Flutter dashboard hello | PARTIAL (Flutter shell + widget test added; pub.dev blocked on VM) | pending | `flutter test` (pending online/CI host) | Minimal read-only dashboard shell (no game logic) | pending | Offline VM cannot fetch `package:test` from `pub.dev` | 0.11 |
-| 0.11 | Phase 0 exit review & `PLATFORM_MATRIX.md` | PENDING | — | — | — | — | — | 1.1 |
+| 0.10 | Dart/Flutter dashboard hello | PARTIAL (Flutter shell + widget test added; pub.dev blocked on VM) | `7a11908` | `flutter test` (pending online/CI host) | Minimal read-only dashboard shell (no game logic) | pushed to `half-game` | Offline VM cannot fetch `package:test` from `pub.dev` | 0.11 |
+| 0.11 | Phase 0 exit review & `PLATFORM_MATRIX.md` | VERIFIED | pending | Matrix compiled from CI runs `52435230160`, `52435379816`, `52436946999`, `52437549601`, `52439346871` | Tagged `phase-0-done` | pending | iOS BLOCKED; phone/Windows runtime UNVERIFIED | 1.1 |
 
-Phases 1–5 rows will be expanded as each phase begins.
+## Phase 1 — Core 3D Vertical Slice
+| Task | Description | Status | Commit | Notes |
+|---|---|---|---|---|
+| 1.1 | Player movement state machine (walk/sprint/jump/crouch/climb/swim/fall) | PENDING | — | Authoritative rules in Rust `core/` |
+| 1.2 | Third-person default, first-person toggle, camera collision | PENDING | — | Touch + keyboard |
+| 1.3 | Animation state machine (simple rig) | PENDING | — | Every state mapped |
+| 1.4 | Unified interaction system + on-screen prompt | PENDING | — | Pick up / open / talk |
+| 1.5 | 1 km² Varuna-Minor test region (terrain, rocks, flora, water, sun, LOD) | PENDING | — | Deterministic seed |
+| 1.6 | Settings (Low/Balanced/High, sensitivity, audio) | PENDING | — | Persisted across restart |
+| 1.7 | Save/load player + world changes, 3 slots with backup | PENDING | — | Wired to Rust `save.rs` |
+| 1.8 | Debug overlay (FPS, frame time, memory; debug builds only) | PENDING | — | — |
