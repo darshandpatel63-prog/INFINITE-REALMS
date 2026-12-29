@@ -132,15 +132,18 @@ jobs:
         run: |
           set -euo pipefail
           git clone --depth 1 --branch 10.0.1-stable https://github.com/godotengine/godot-cpp.git "$RUNNER_TEMP/godot-cpp"
-          cmake -S modules/terrain_mesh -B "$RUNNER_TEMP/cpp_gdext" \
+          if ! cmake -S modules/terrain_mesh -B "$RUNNER_TEMP/cpp_gdext" \
             -DCMAKE_BUILD_TYPE=Debug \
             -DIR_BUILD_TESTS=OFF \
             -DIR_BUILD_GDEXT=ON \
-            -DGODOT_CPP_DIR="$RUNNER_TEMP/godot-cpp"
-          cmake --build "$RUNNER_TEMP/cpp_gdext" -j"$(nproc)" || {
-            echo "::error title=GDExtension build failed::godot-cpp 10.0.1-stable build failed"
-            exit 1
-          }
+            -DGODOT_CPP_DIR="$RUNNER_TEMP/godot-cpp" > "$RUNNER_TEMP/cmake_cfg.log" 2>&1; then
+            echo "::error title=GDExtension cmake configure failed::$(tail -n 20 "$RUNNER_TEMP/cmake_cfg.log" | tr '\n' ' ')"
+            cat "$RUNNER_TEMP/cmake_cfg.log"; exit 1
+          fi
+          if ! cmake --build "$RUNNER_TEMP/cpp_gdext" -j"$(nproc)" > "$RUNNER_TEMP/cmake_build.log" 2>&1; then
+            echo "::error title=GDExtension build failed::$(tail -n 25 "$RUNNER_TEMP/cmake_build.log" | tr '\n' ' ')"
+            cat "$RUNNER_TEMP/cmake_build.log"; exit 1
+          fi
           SO_PATH="$(find "$RUNNER_TEMP/cpp_gdext" -maxdepth 2 -name 'libir_terrain_mesh*.so' | head -n 1 || true)"
           echo "::notice title=GDExtension Built::${SO_PATH} ($(du -sh "$SO_PATH" | cut -f1))"
 
