@@ -191,8 +191,12 @@ jobs:
           }
           LINUX_SZ="$(du -sh exports/linux | cut -f1)"
           LINUX_LIST="$(ls -la exports/linux | tr '\n' ' ')"
-          LINUX_LOG="$(grep -iE 'error|warning|dotnet|publish|data_|export' "$RUNNER_TEMP/export_linux.log" | tail -n 15 | tr '\n' ' ' || true)"
-          echo "::notice title=Linux Export::OK (${LINUX_SZ}) files: ${LINUX_LIST} | log: ${LINUX_LOG}"
+          LINUX_DLL="$(find exports/linux -name 'InfiniteRealms.dll' | head -n 1 || true)"
+          if [ -z "$LINUX_DLL" ]; then
+            echo "::error title=Linux export missing .NET assembly::files: ${LINUX_LIST} log: $(grep -iE 'error|warning' "$RUNNER_TEMP/export_linux.log" | tail -n 10 | tr '\n' ' ')"
+            cat "$RUNNER_TEMP/export_linux.log"; exit 1;
+          fi
+          echo "::notice title=Linux Export::OK (${LINUX_SZ}) dll=${LINUX_DLL}"
 
       - name: Export Windows debug build
         run: |
@@ -202,8 +206,12 @@ jobs:
             cat "$RUNNER_TEMP/export_windows.log"; exit 1;
           }
           WIN_SZ="$(du -sh exports/windows | cut -f1)"
-          WIN_LIST="$(ls -la exports/windows | tr '\n' ' ')"
-          echo "::notice title=Windows Export::OK (${WIN_SZ}) files: ${WIN_LIST}"
+          WIN_DLL="$(find exports/windows -name 'InfiniteRealms.dll' | head -n 1 || true)"
+          if [ -z "$WIN_DLL" ]; then
+            echo "::error title=Windows export missing .NET assembly::$(grep -iE 'error|warning' "$RUNNER_TEMP/export_windows.log" | tail -n 10 | tr '\n' ' ')"
+            cat "$RUNNER_TEMP/export_windows.log"; exit 1;
+          fi
+          echo "::notice title=Windows Export::OK (${WIN_SZ}) dll=${WIN_DLL}"
 
       - name: Export Android debug APK
         run: |
@@ -213,9 +221,13 @@ jobs:
             cat "$RUNNER_TEMP/export_android.log"; exit 1;
           }
           APK_SZ="$(du -sh exports/android/InfiniteRealms-debug.apk | cut -f1)"
-          APK_CHECK="$(unzip -l exports/android/InfiniteRealms-debug.apk | grep -iE 'InfiniteRealms\.dll|libgodot|libcoreclr|assemblies' | head -n 15 | tr '\n' ' ' || true)"
+          APK_CHECK="$(unzip -l exports/android/InfiniteRealms-debug.apk | grep -iE 'InfiniteRealms|libgodot|libcoreclr|assemblies' | head -n 20 | tr '\n' ' ' || true)"
           ANDROID_LOG="$(grep -iE 'error|warning|dotnet|publish' "$RUNNER_TEMP/export_android.log" | tail -n 10 | tr '\n' ' ' || true)"
-          echo "::notice title=Android Export::OK (${APK_SZ}) contents: ${APK_CHECK} | log: ${ANDROID_LOG}"
+          if ! echo "$APK_CHECK" | grep -qi "InfiniteRealms"; then
+            echo "::error title=Android APK missing .NET assembly::contents=${APK_CHECK} log=${ANDROID_LOG}"
+            exit 1
+          fi
+          echo "::notice title=Android Export::OK (${APK_SZ}) contents: ${APK_CHECK}"
 
       - name: Smoke-run exported Linux binary
         run: |
