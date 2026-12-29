@@ -112,6 +112,38 @@ jobs:
           path: native_dist/
           retention-days: 7
 
+  cpp-terrain-mesh:
+    name: C++ GDExtension unit tests & Linux build
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build and run standalone C++ unit tests
+        run: |
+          set -euo pipefail
+          cmake -S modules/terrain_mesh -B "$RUNNER_TEMP/cpp_test" -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$RUNNER_TEMP/cpp_test"
+          ctest --test-dir "$RUNNER_TEMP/cpp_test" --output-on-failure
+          OUT="$("$RUNNER_TEMP/cpp_test/test_terrain_mesh")"
+          echo "::notice title=C++ Terrain Unit Test::${OUT}"
+
+      - name: Build GDExtension against godot-cpp 10.0.1-stable
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch 10.0.1-stable https://github.com/godotengine/godot-cpp.git "$RUNNER_TEMP/godot-cpp"
+          cmake -S modules/terrain_mesh -B "$RUNNER_TEMP/cpp_gdext" \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DIR_BUILD_TESTS=OFF \
+            -DIR_BUILD_GDEXT=ON \
+            -DGODOT_CPP_DIR="$RUNNER_TEMP/godot-cpp"
+          cmake --build "$RUNNER_TEMP/cpp_gdext" -j"$(nproc)" || {
+            echo "::error title=GDExtension build failed::godot-cpp 10.0.1-stable build failed"
+            exit 1
+          }
+          SO_PATH="$(find "$RUNNER_TEMP/cpp_gdext" -maxdepth 2 -name 'libir_terrain_mesh*.so' | head -n 1 || true)"
+          echo "::notice title=GDExtension Built::${SO_PATH} ($(du -sh "$SO_PATH" | cut -f1))"
+
   godot-dotnet-smoke:
     name: Godot 4.8 (.NET) build & headless smoke
     needs: [rust-core]
