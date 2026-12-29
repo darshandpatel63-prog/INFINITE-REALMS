@@ -2,18 +2,22 @@ name: CI
 
 on:
   push:
-    branches: [main, half-game, "ci-probe-*"]
+    branches: [main, "ci-probe-*"]
   pull_request:
     branches: [main]
 
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 env:
   GODOT_VERSION: "4.8-stable"
   GODOT_ARCHIVE: "Godot_v4.8-stable_mono_linux_x86_64.zip"
   GODOT_DIR: "Godot_v4.8-stable_mono_linux_x86_64"
-  GODOT_BIN: "Godot_v4.8-stable_mono_linux_x86_64.x86_64"
+  GODOT_BIN: "Godot_v4.8-stable_mono_linux.x86_64"
   DOTNET_CLI_TELEMETRY_OPTOUT: "1"
   DOTNET_NOLOGO: "1"
 
@@ -59,32 +63,70 @@ jobs:
           BASE="https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}"
           curl -fsSL -o SHA512-SUMS.txt "${BASE}/SHA512-SUMS.txt"
           curl -fsSL -o "${GODOT_ARCHIVE}" "${BASE}/${GODOT_ARCHIVE}"
-          grep " ${GODOT_ARCHIVE}\$" SHA512-SUMS.txt | tee expected.sha512
-          sha512sum -c expected.sha512
+          tr -d '\r' < SHA512-SUMS.txt | grep -E "[[:space:]]${GODOT_ARCHIVE}\$" > expected.sha512 || {
+            echo "::error::Archive ${GODOT_ARCHIVE} not found in SHA512-SUMS.txt"
+            exit 1
+          }
+          SUM_LINE="$(cat expected.sha512)"
+          echo "::notice title=Godot SHA512::${SUM_LINE}"
+          sha512sum -c expected.sha512 || {
+            echo "::error::SHA512 checksum verification failed for ${GODOT_ARCHIVE}"
+            exit 1
+          }
           unzip -q "${GODOT_ARCHIVE}"
-          chmod +x "${GODOT_DIR}/${GODOT_BIN}"
-          echo "GODOT_EXE=$RUNNER_TEMP/godot/${GODOT_DIR}/${GODOT_BIN}" >> "$GITHUB_ENV"
-          "$RUNNER_TEMP/godot/${GODOT_DIR}/${GODOT_BIN}" --version
+          GODOT_EXE="$(find . -maxdepth 3 -type f -name 'Godot_v*.x86_64' | head -n 1 || true)"
+          if [ -z "$GODOT_EXE" ]; then
+            echo "::error::Extracted Godot binary not found. Contents: $(find . -maxdepth 3 | tr '\n' ' ')"
+            exit 1
+          fi
+          GODOT_EXE="$(realpath "$GODOT_EXE")"
+          chmod +x "$GODOT_EXE"
+          echo "GODOT_EXE=$GODOT_EXE" >> "$GITHUB_ENV"
+          echo "::notice title=Godot Binary::${GODOT_EXE}"
+          VER="$("$GODOT_EXE" --version)"
+          echo "::notice title=Godot Version::${VER}"
 
       - name: Build C# solution
         working-directory: game
         run: |
           set -euo pipefail
-          dotnet restore InfiniteRealms.csproj
-          dotnet build InfiniteRealms.csproj --configuration Debug --no-restore
+          if ! dotnet restore InfiniteRealms.csproj > "$RUNNER_TEMP/dotnet_restore.log" 2>&1; then
+            echo "::error title=dotnet restore failed::$(tail -n 15 "$RUNNER_TEMP/dotnet_restore.log" | tr '\n' ' ')"
+            cat "$RUNNER_TEMP/dotnet_restore.log"
+            exit 1
+          fi
+          if ! dotnet build InfiniteRealms.csproj --configuration Debug --no-restore > "$RUNNER_TEMP/dotnet_build.log" 2>&1; then
+            echo "::error title=dotnet build failed::$(tail -n 20 "$RUNNER_TEMP/dotnet_build.log" | tr '\n' ' ')"
+            cat "$RUNNER_TEMP/dotnet_build.log"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/dotnet_build.log"
 
       - name: Headless Godot import
         run: |
           set -euo pipefail
-          "$GODOT_EXE" --headless --path game --import --quit 2>&1 | tee "$RUNNER_TEMP/godot_import.log"
+          if ! "$GODOT_EXE" --headless --path game --import --quit > "$RUNNER_TEMP/godot_import.log" 2>&1; then
+            echo "::error title=godot import failed::$(tail -n 20 "$RUNNER_TEMP/godot_import.log" | tr '\n' ' ')"
+            cat "$RUNNER_TEMP/godot_import.log"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/godot_import.log"
 
       - name: Headless Godot smoke run
         run: |
           set -euo pipefail
-          "$GODOT_EXE" --headless --path game --quit-after 60 2>&1 | tee "$RUNNER_TEMP/godot_run.log"
-          grep -F "INFINITE REALMS — Phase 0 Task 0.2 Boot" "$RUNNER_TEMP/godot_run.log"
-          if grep -nE "SCRIPT ERROR|^ERROR:" "$RUNNER_TEMP/godot_run.log"; then
-            echo "::error::Godot runtime reported errors."
+          if ! "$GODOT_EXE" --headless --path game --quit-after 60 > "$RUNNER_TEMP/godot_run.log" 2>&1; then
+            echo "::error title=godot smoke exit nonzero::$(tail -n 20 "$RUNNER_TEMP/godot_run.log" | tr '\n' ' ')"
+            cat "$RUNNER_TEMP/godot_run.log"
             exit 1
           fi
-          echo "OK: headless boot verified with zero errors."
+          cat "$RUNNER_TEMP/godot_run.log"
+          grep -F "INFINITE REALMS — Phase 0 Task 0.2 Boot" "$RUNNER_TEMP/godot_run.log" || {
+            echo "::error title=Missing boot log::$(tail -n 20 "$RUNNER_TEMP/godot_run.log" | tr '\n' ' ')"
+            exit 1
+          }
+          if grep -nE "SCRIPT ERROR|^ERROR:" "$RUNNER_TEMP/godot_run.log"; then
+            echo "::error title=Godot runtime errors::$(grep -nE 'SCRIPT ERROR|^ERROR:' "$RUNNER_TEMP/godot_run.log" | head -n 10 | tr '\n' ' ')"
+            exit 1
+          fi
+          echo "::notice title=Godot Smoke::PASS (boot string found, zero errors)"
