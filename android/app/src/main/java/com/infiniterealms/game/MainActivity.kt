@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.Bundle
 import android.util.Log
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -115,6 +116,7 @@ class MainActivity : Activity() {
         // Load native libraries safely BEFORE attaching GLSurfaceView so errors show immediately.
         try {
             NativeBridge.ensureLoaded()
+            NativeBridge.nativeSetSaveDir(filesDir.absolutePath)
             splashStatus.text = "Initializing OpenGL ES 3.0..."
         } catch (t: Throwable) {
             Log.e(TAG, "NativeBridge.ensureLoaded failed", t)
@@ -255,6 +257,14 @@ class MainActivity : Activity() {
                 if (!engineReady || errorShown) return
                 try {
                     NativeBridge.nativeStepAndRender()
+                    if (NativeBridge.nativeConsumeHaptic()) {
+                        runOnUiThread {
+                            try {
+                                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                            } catch (_: Throwable) {
+                            }
+                        }
+                    }
                     if (!firstFrameDone) {
                         firstFrameDone = true
                         runOnUiThread {
@@ -413,6 +423,13 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
+        if (NativeBridge.isLoaded() && engineReady) {
+            try {
+                NativeBridge.nativeSaveGame()
+            } catch (t: Throwable) {
+                Log.w(TAG, "Auto-save on pause failed", t)
+            }
+        }
         try {
             glView?.onPause()
         } catch (t: Throwable) {

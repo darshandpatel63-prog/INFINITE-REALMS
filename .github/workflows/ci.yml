@@ -83,7 +83,7 @@ jobs:
           set -euo pipefail
           cargo build --manifest-path core/Cargo.toml --release
           gcc -std=c99 -Wall -Wextra -Werror -Icore/include tests/c_abi/test_abi.c \
-            -Lcore/target/release -linfinite_realms_core \
+            -Lcore/target/release -linfinite_realms_core -lm \
             -Wl,-rpath,"$(pwd)/core/target/release" -o "$RUNNER_TEMP/test_abi"
           OUT="$("$RUNNER_TEMP/test_abi")"
           echo "::notice title=C ABI Test::${OUT}"
@@ -248,7 +248,7 @@ jobs:
           }
           echo "::notice title=Desktop Engine Build::OK ($(du -sh "$RUNNER_TEMP/engine_desktop/ir_engine_desktop" | cut -f1))"
 
-      - name: Run G1 autotest under Xvfb + Mesa llvmpipe & verify 5 PNG screenshots
+      - name: Run G1+G2+G3 autotest under Xvfb + Mesa llvmpipe & verify 6 PNG screenshots
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/ppm" ci_screenshots
@@ -256,20 +256,20 @@ jobs:
               LD_LIBRARY_PATH="$(pwd)/native_dist/linux-x86_64:${LD_LIBRARY_PATH:-}" \
               xvfb-run -a -s "-screen 0 1280x720x24" \
               "$RUNNER_TEMP/engine_desktop/ir_engine_desktop" \
-              --autotest=g1 --shot-dir="$RUNNER_TEMP/ppm" --width=1280 --height=720 \
+              --autotest=g1g2g3 --shot-dir="$RUNNER_TEMP/ppm" --width=1280 --height=720 \
               > "$RUNNER_TEMP/autotest.log" 2>&1; then
-            echo "::error title=G1 Autotest Failed::$(tail -n 25 "$RUNNER_TEMP/autotest.log" | tr '\n' ' ')"
+            echo "::error title=G1+G2+G3 Autotest Failed::$(tail -n 25 "$RUNNER_TEMP/autotest.log" | tr '\n' ' ')"
             cat "$RUNNER_TEMP/autotest.log"; exit 1
           fi
           cat "$RUNNER_TEMP/autotest.log"
-          PASS_LINE="$(grep -F 'AUTOTEST_PASS [g1]:' "$RUNNER_TEMP/autotest.log" || true)"
+          PASS_LINE="$(grep -F 'AUTOTEST_PASS [g1g2g3]:' "$RUNNER_TEMP/autotest.log" || true)"
           if [ -z "$PASS_LINE" ]; then
-            echo "::error title=G1 Autotest Missing Pass Line::$(tail -n 20 "$RUNNER_TEMP/autotest.log" | tr '\n' ' ')"
+            echo "::error title=Autotest Missing Pass Line::$(tail -n 20 "$RUNNER_TEMP/autotest.log" | tr '\n' ' ')"
             exit 1
           fi
-          echo "::notice title=G1 Autotest::${PASS_LINE}"
+          echo "::notice title=G1+G2+G3 Autotest::${PASS_LINE}"
 
-          for name in g1_start_screen g1_world_3p g1_world_joystick g1_world_1p g1_settings; do
+          for name in g3_start_screen g3_kite_mira g1_world_joystick g3_relay_sunset g3_night_vista g3_mission_complete; do
             PPM="$RUNNER_TEMP/ppm/${name}.ppm"
             PNG="ci_screenshots/${name}.png"
             python3 tools/ppm_to_png.py "$PPM" "$PNG"

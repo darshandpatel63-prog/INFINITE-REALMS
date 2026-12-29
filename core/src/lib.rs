@@ -11,6 +11,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 
 pub mod combat;
+pub mod mission;
 pub mod movement;
 pub mod rng;
 pub mod save;
@@ -135,6 +136,107 @@ pub unsafe extern "C" fn ir_save_read_v2(
         }
     }))
     .unwrap_or(IR_STATUS_PANIC)
+}
+
+/// Writes a V3 save atomically to UTF-8 path `path_utf8`.
+///
+/// # Safety
+/// `path_utf8` must be a valid NUL-terminated UTF-8 string; `record` must be a valid pointer.
+#[no_mangle]
+pub unsafe extern "C" fn ir_save_write_v3(
+    path_utf8: *const c_char,
+    record: *const save::SaveRecordV3,
+) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if path_utf8.is_null() || record.is_null() {
+            return IR_STATUS_NULL_PTR;
+        }
+        let Ok(cstr) = (unsafe { CStr::from_ptr(path_utf8) }).to_str() else {
+            return IR_STATUS_INVALID_ARG;
+        };
+        let rec = unsafe { *record };
+        match save::write_save_v3_atomic(Path::new(cstr), &rec) {
+            Ok(()) => IR_STATUS_OK,
+            Err(code) => code,
+        }
+    }))
+    .unwrap_or(IR_STATUS_PANIC)
+}
+
+/// Reads and migrates a save (v1/v2/v3 -> v3) from `path_utf8`, falling back to `.bak`.
+///
+/// # Safety
+/// `path_utf8`, `out_record`, and `out_used_backup` must be valid pointers.
+#[no_mangle]
+pub unsafe extern "C" fn ir_save_read_v3(
+    path_utf8: *const c_char,
+    out_record: *mut save::SaveRecordV3,
+    out_used_backup: *mut i32,
+) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if path_utf8.is_null() || out_record.is_null() || out_used_backup.is_null() {
+            return IR_STATUS_NULL_PTR;
+        }
+        let Ok(cstr) = (unsafe { CStr::from_ptr(path_utf8) }).to_str() else {
+            return IR_STATUS_INVALID_ARG;
+        };
+        match save::read_save_v3_with_backup(Path::new(cstr)) {
+            Ok((rec, used_bak)) => {
+                unsafe {
+                    *out_record = rec;
+                    *out_used_backup = if used_bak { 1 } else { 0 };
+                }
+                IR_STATUS_OK
+            }
+            Err(code) => code,
+        }
+    }))
+    .unwrap_or(IR_STATUS_PANIC)
+}
+
+#[no_mangle]
+pub extern "C" fn ir_mission_eval_silent_relay(
+    briefed: u8,
+    scanned_mask: u32,
+    repaired_mask: u32,
+    transmitted: u8,
+) -> mission::MissionStatus {
+    catch_unwind(|| {
+        mission::eval_silent_relay(briefed != 0, scanned_mask, repaired_mask, transmitted != 0)
+    })
+    .unwrap_or(mission::MissionStatus {
+        stage: 0,
+        scanned_count: 0,
+        repaired_count: 0,
+        transmitted: 0,
+        can_transmit: 0,
+        complete: 0,
+        _pad: 0,
+        xp_reward: 0,
+        alloy_reward: 0,
+    })
+}
+
+/// Computes deterministic unit sun direction for Aster day cycle.
+///
+/// # Safety
+/// `out_x`, `out_y`, `out_z` must be valid writable pointers.
+#[no_mangle]
+pub unsafe extern "C" fn ir_day_sun_dir(
+    day_time_norm: f32,
+    out_x: *mut f32,
+    out_y: *mut f32,
+    out_z: *mut f32,
+) {
+    if out_x.is_null() || out_y.is_null() || out_z.is_null() {
+        return;
+    }
+    let d = catch_unwind(|| mission::day_sun_dir(day_time_norm)).unwrap_or([0.48, 0.42, -0.77]);
+    unsafe {
+        *out_x = d[0];
+        *out_y = d[1];
+        *out_z = d[2];
+    }
 }
 
 #[no_mangle]

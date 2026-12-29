@@ -17,7 +17,7 @@ cargo build --manifest-path core/Cargo.toml --release
 
 echo "=== [3/5] C99 ABI test (Rust <-> C99) ==="
 gcc -std=c99 -Wall -Wextra -Werror -Icore/include tests/c_abi/test_abi.c \
-    -Lcore/target/release -linfinite_realms_core \
+    -Lcore/target/release -linfinite_realms_core -lm \
     -Wl,-rpath,"$(pwd)/core/target/release" \
     -o "$TMP_GEN/test_abi"
 "$TMP_GEN/test_abi"

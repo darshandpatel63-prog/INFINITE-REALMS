@@ -12,6 +12,7 @@ namespace {
 std::mutex g_mutex;
 ir::InfiniteRealmsEngine g_engine;
 std::string g_last_error;
+std::string g_save_dir;
 double g_last_time_sec = 0.0;
 bool g_has_time = false;
 
@@ -25,12 +26,27 @@ double now_sec() {
 
 extern "C" {
 
+JNIEXPORT void JNICALL
+Java_com_infiniterealms_game_NativeBridge_nativeSetSaveDir(JNIEnv* env, jobject, jstring path) {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    if (!path) return;
+    const char* utf = env->GetStringUTFChars(path, nullptr);
+    if (utf) {
+        g_save_dir = utf;
+        g_engine.set_save_dir(g_save_dir);
+        env->ReleaseStringUTFChars(path, utf);
+    }
+}
+
 JNIEXPORT jboolean JNICALL
 Java_com_infiniterealms_game_NativeBridge_nativeInit(JNIEnv*, jobject, jint width, jint height) {
     try {
         std::lock_guard<std::mutex> lock(g_mutex);
         g_has_time = false;
         g_last_error.clear();
+        if (!g_save_dir.empty()) {
+            g_engine.set_save_dir(g_save_dir);
+        }
         bool ok = g_engine.init(static_cast<int>(width), static_cast<int>(height));
         if (!ok) {
             g_last_error = g_engine.last_error().empty() ? "Engine init returned false" : g_engine.last_error();
@@ -49,6 +65,22 @@ JNIEXPORT jstring JNICALL
 Java_com_infiniterealms_game_NativeBridge_nativeGetLastError(JNIEnv* env, jobject) {
     std::lock_guard<std::mutex> lock(g_mutex);
     return env->NewStringUTF(g_last_error.c_str());
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_infiniterealms_game_NativeBridge_nativeSaveGame(JNIEnv*, jobject) {
+    try {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        return g_engine.save_game() ? JNI_TRUE : JNI_FALSE;
+    } catch (...) {
+        return JNI_FALSE;
+    }
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_infiniterealms_game_NativeBridge_nativeConsumeHaptic(JNIEnv*, jobject) {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    return g_engine.consume_haptic_event() ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT void JNICALL
