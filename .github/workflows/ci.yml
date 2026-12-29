@@ -229,6 +229,111 @@ jobs:
           fi
           echo "::notice title=Godot Smoke + Rust FFI::PASS (${EXPECTED_CORE_CHECK})"
 
+  screenshot-autotest:
+    name: Scripted game autotest & screenshot capture (F0)
+    needs: [rust-core, godot-dotnet-smoke]
+    runs-on: ubuntu-24.04
+    env:
+      AUTOTEST_MODE: "f0"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download Rust native libraries
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: rust-core-natives
+          path: native_dist/
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Install virtual display & software rendering (Lavapipe Vulkan + llvmpipe GL)
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb mesa-vulkan-drivers libvulkan1 libgl1-mesa-dri
+
+      - name: Download and verify Godot 4.8-stable (.NET)
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/godot"
+          cd "$RUNNER_TEMP/godot"
+          BASE="https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}"
+          curl -fsSL -o SHA512-SUMS.txt "${BASE}/SHA512-SUMS.txt"
+          curl -fsSL -o "${GODOT_ARCHIVE}" "${BASE}/${GODOT_ARCHIVE}"
+          tr -d '\r' < SHA512-SUMS.txt | grep -E "[[:space:]]${GODOT_ARCHIVE}\$" > expected.sha512
+          sha512sum -c expected.sha512
+          unzip -q "${GODOT_ARCHIVE}"
+          GODOT_EXE="$(realpath "$(find . -maxdepth 3 -type f -name 'Godot_v*.x86_64' | head -n 1)")"
+          chmod +x "$GODOT_EXE"
+          echo "GODOT_EXE=$GODOT_EXE" >> "$GITHUB_ENV"
+
+      - name: Build C# solution & import project
+        run: |
+          set -euo pipefail
+          dotnet build game/InfiniteRealms.csproj --configuration Debug > "$RUNNER_TEMP/auto_build.log" 2>&1 || {
+            echo "::error title=Autotest dotnet build failed::$(tail -n 20 "$RUNNER_TEMP/auto_build.log" | tr '\n' ' ')"
+            cat "$RUNNER_TEMP/auto_build.log"; exit 1;
+          }
+          "$GODOT_EXE" --headless --path game --import --quit > "$RUNNER_TEMP/auto_import.log" 2>&1 || {
+            echo "::error title=Autotest godot import failed::$(tail -n 20 "$RUNNER_TEMP/auto_import.log" | tr '\n' ' ')"
+            cat "$RUNNER_TEMP/auto_import.log"; exit 1;
+          }
+
+      - name: Run scripted autotest and capture screenshots
+        run: |
+          set -euo pipefail
+          SHOT_DIR="$GITHUB_WORKSPACE/artifacts/screenshots"
+          mkdir -p "$SHOT_DIR"
+          RUN_OK=0
+          RENDERER_USED="vulkan-lavapipe"
+
+          # Approach 1: Vulkan mobile renderer via Mesa Lavapipe
+          if timeout 120 env LIBGL_ALWAYS_SOFTWARE=1 LD_LIBRARY_PATH="$(pwd)/native_dist/linux-x86_64:${LD_LIBRARY_PATH:-}" \
+            xvfb-run -a -s "-screen 0 1280x720x24" \
+            "$GODOT_EXE" --path game --resolution 1280x720 -- --autotest="${AUTOTEST_MODE}" --screenshot-dir="$SHOT_DIR" \
+            > "$RUNNER_TEMP/autotest_vulkan.log" 2>&1; then
+            if grep -q "AUTOTEST_PASS" "$RUNNER_TEMP/autotest_vulkan.log"; then
+              RUN_OK=1
+            fi
+          fi
+
+          # Approach 2 fallback: OpenGL3 Compatibility via Mesa llvmpipe
+          if [ "$RUN_OK" -eq 0 ]; then
+            VULKAN_TAIL="$(tail -n 15 "$RUNNER_TEMP/autotest_vulkan.log" | tr '\n' ' ' || true)"
+            echo "::warning title=Lavapipe Vulkan attempt failed, trying llvmpipe opengl3::${VULKAN_TAIL}"
+            RENDERER_USED="opengl3-llvmpipe"
+            rm -f "$SHOT_DIR"/*.png
+            if timeout 120 env LIBGL_ALWAYS_SOFTWARE=1 LD_LIBRARY_PATH="$(pwd)/native_dist/linux-x86_64:${LD_LIBRARY_PATH:-}" \
+              xvfb-run -a -s "-screen 0 1280x720x24" \
+              "$GODOT_EXE" --path game --rendering-driver opengl3 --resolution 1280x720 -- --autotest="${AUTOTEST_MODE}" --screenshot-dir="$SHOT_DIR" \
+              > "$RUNNER_TEMP/autotest_gl.log" 2>&1; then
+              if grep -q "AUTOTEST_PASS" "$RUNNER_TEMP/autotest_gl.log"; then
+                RUN_OK=1
+              fi
+            fi
+          fi
+
+          if [ "$RUN_OK" -eq 0 ]; then
+            GL_TAIL="$(tail -n 25 "$RUNNER_TEMP/autotest_gl.log" 2>/dev/null | tr '\n' ' ' || true)"
+            echo "::error title=Screenshot autotest failed::${GL_TAIL}"
+            exit 1
+          fi
+
+          echo "::notice title=Autotest Renderer::${RENDERER_USED}"
+          CHECK_OUT="$(python3 tools/check_screenshot.py "$SHOT_DIR"/*.png | tr '\n' ' | ')"
+          echo "::notice title=Screenshots Verified::${CHECK_OUT}"
+
+      - name: Upload screenshot artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-screenshots
+          path: artifacts/screenshots/
+          retention-days: 14
+
   export-builds:
     name: Export Linux, Windows & Android debug APK
     needs: [repo-hygiene, rust-core, godot-dotnet-smoke]
