@@ -1,0 +1,90 @@
+name: CI
+
+on:
+  push:
+    branches: [main, half-game, "ci-probe-*"]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  GODOT_VERSION: "4.8-stable"
+  GODOT_ARCHIVE: "Godot_v4.8-stable_mono_linux_x86_64.zip"
+  GODOT_DIR: "Godot_v4.8-stable_mono_linux_x86_64"
+  GODOT_BIN: "Godot_v4.8-stable_mono_linux_x86_64.x86_64"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+
+jobs:
+  repo-hygiene:
+    name: Repository hygiene & secret scan
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Block committed secrets and signing keys
+        run: |
+          set -euo pipefail
+          BAD_FILES="$(git ls-files | grep -E '(^|/)\.env($|\.)|\.(keystore|jks|p12|pfx|mobileprovision|key|pem|p8)$|(^|/)(key|local|signing)\.properties$|google-services\.json$|GoogleService-Info\.plist$|export_credentials\.cfg$' | grep -v '\.env\.example$' || true)"
+          if [ -n "$BAD_FILES" ]; then
+            echo "::error::Forbidden secret/key files tracked in git:"
+            echo "$BAD_FILES"
+            exit 1
+          fi
+          echo "OK: no forbidden secret/key files tracked."
+
+  godot-dotnet-smoke:
+    name: Godot 4.8 (.NET) build & headless smoke
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Print .NET SDKs
+        run: dotnet --list-sdks
+
+      - name: Download and verify Godot 4.8-stable (.NET)
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/godot"
+          cd "$RUNNER_TEMP/godot"
+          BASE="https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}"
+          curl -fsSL -o SHA512-SUMS.txt "${BASE}/SHA512-SUMS.txt"
+          curl -fsSL -o "${GODOT_ARCHIVE}" "${BASE}/${GODOT_ARCHIVE}"
+          grep " ${GODOT_ARCHIVE}\$" SHA512-SUMS.txt | tee expected.sha512
+          sha512sum -c expected.sha512
+          unzip -q "${GODOT_ARCHIVE}"
+          chmod +x "${GODOT_DIR}/${GODOT_BIN}"
+          echo "GODOT_EXE=$RUNNER_TEMP/godot/${GODOT_DIR}/${GODOT_BIN}" >> "$GITHUB_ENV"
+          "$RUNNER_TEMP/godot/${GODOT_DIR}/${GODOT_BIN}" --version
+
+      - name: Build C# solution
+        working-directory: game
+        run: |
+          set -euo pipefail
+          dotnet restore InfiniteRealms.csproj
+          dotnet build InfiniteRealms.csproj --configuration Debug --no-restore
+
+      - name: Headless Godot import
+        run: |
+          set -euo pipefail
+          "$GODOT_EXE" --headless --path game --import --quit 2>&1 | tee "$RUNNER_TEMP/godot_import.log"
+
+      - name: Headless Godot smoke run
+        run: |
+          set -euo pipefail
+          "$GODOT_EXE" --headless --path game --quit-after 60 2>&1 | tee "$RUNNER_TEMP/godot_run.log"
+          grep -F "INFINITE REALMS — Phase 0 Task 0.2 Boot" "$RUNNER_TEMP/godot_run.log"
+          if grep -nE "SCRIPT ERROR|^ERROR:" "$RUNNER_TEMP/godot_run.log"; then
+            echo "::error::Godot runtime reported errors."
+            exit 1
+          fi
+          echo "OK: headless boot verified with zero errors."
