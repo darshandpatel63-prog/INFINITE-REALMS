@@ -19,11 +19,11 @@ Updated alongside every task commit per `docs/AI_WORK_INSTRUCTIONS/HALF_GAME.md`
 ## Phase 1 — Core 3D Vertical Slice
 | Task | Description | Status | Commit | Notes |
 |---|---|---|---|---|
-| 1.1 | Player movement state machine (walk/sprint/jump/crouch/climb/swim/fall) | PENDING | — | Authoritative rules in Rust `core/` |
-| 1.2 | Third-person default, first-person toggle, camera collision | PENDING | — | Touch + keyboard |
-| 1.3 | Animation state machine (simple rig) | PENDING | — | Every state mapped |
-| 1.4 | Unified interaction system + on-screen prompt | PENDING | — | Pick up / open / talk |
-| 1.5 | 1 km² Varuna-Minor test region (terrain, rocks, flora, water, sun, LOD) | PENDING | — | Deterministic seed |
-| 1.6 | Settings (Low/Balanced/High, sensitivity, audio) | PENDING | — | Persisted across restart |
-| 1.7 | Save/load player + world changes, 3 slots with backup | PENDING | — | Wired to Rust `save.rs` |
-| 1.8 | Debug overlay (FPS, frame time, memory; debug builds only) | PENDING | — | — |
+| 1.1 | Player movement state machine (walk/sprint/jump/crouch/climb/swim/fall) | VERIFIED (Rust) | pending | `core/src/movement.rs` + `ir_move_step` C ABI (15/15 tests) |
+| 1.2 | Third-person default, first-person toggle, camera collision | PARTIAL (CI compile) | pending | `PocController.cs` `SpringArm3D` collision + touch/key toggle |
+| 1.3 | Animation state machine (simple rig) | PARTIAL (CI compile) | pending | `PlayerAnimController.cs` maps all 8 states |
+| 1.4 | Unified interaction system + on-screen prompt | PARTIAL (CI compile) | pending | `IInteractable.cs` shared interface |
+| 1.5 | 1 km² Varuna-Minor test region (terrain, rocks, flora, water, sun, LOD) | PARTIAL (CI compile; device FPS UNVERIFIED) | pending | `VarunaRegion.cs` MultiMesh + `water.gdshader` + sun cycle |
+| 1.6 | Settings (Low/Balanced/High, sensitivity, audio) | PARTIAL (CI compile) | pending | `GameSettings.cs` persisted to `user://settings.json` |
+| 1.7 | Save/load player + world changes, 3 slots with backup | VERIFIED (Rust/C ABI) | pending | `SaveManager.cs` wired to Rust `save.rs` |
+| 1.8 | Debug overlay (FPS, frame time, memory; debug builds only) | PARTIAL (CI compile) | pending | `DebugOverlay.cs` guarded by `#if DEBUG` |

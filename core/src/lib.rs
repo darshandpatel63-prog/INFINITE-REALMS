@@ -10,6 +10,7 @@ use std::os::raw::c_char;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 
+pub mod movement;
 pub mod rng;
 pub mod save;
 pub mod terrain;
@@ -131,6 +132,33 @@ pub unsafe extern "C" fn ir_save_read_v2(
         }
     }))
     .unwrap_or(IR_STATUS_PANIC)
+}
+
+#[no_mangle]
+pub extern "C" fn ir_move_step(
+    current_state: u32,
+    stamina: f32,
+    input: movement::MoveInput,
+) -> movement::MoveOutput {
+    catch_unwind(|| {
+        let state = match current_state {
+            1 => movement::MoveState::Walk,
+            2 => movement::MoveState::Sprint,
+            3 => movement::MoveState::Jump,
+            4 => movement::MoveState::Crouch,
+            5 => movement::MoveState::Climb,
+            6 => movement::MoveState::Swim,
+            7 => movement::MoveState::Fall,
+            _ => movement::MoveState::Idle,
+        };
+        movement::step_movement(state, stamina, input)
+    })
+    .unwrap_or(movement::MoveOutput {
+        state: movement::MoveState::Idle as u32,
+        speed_m_s: 0.0,
+        stamina,
+        jump_impulse: 0.0,
+    })
 }
 
 #[cfg(test)]

@@ -67,6 +67,27 @@ uint32_t ir_save_schema_version(void);
 IrStatus ir_save_write_v2(const char *path_utf8, const IrSaveRecordV2 *record);
 IrStatus ir_save_read_v2(const char *path_utf8, IrSaveRecordV2 *out_record, int32_t *out_used_backup);
 
+typedef struct IrMoveInput {
+    float move_magnitude;
+    uint8_t sprint;
+    uint8_t crouch;
+    uint8_t jump;
+    uint8_t grounded;
+    uint8_t in_water;
+    uint8_t on_ladder;
+    float vertical_vel;
+    float dt;
+} IrMoveInput;
+
+typedef struct IrMoveOutput {
+    uint32_t state;
+    float speed_m_s;
+    float stamina;
+    float jump_impulse;
+} IrMoveOutput;
+
+IrMoveOutput ir_move_step(uint32_t current_state, float stamina, IrMoveInput input);
+
 #ifdef __cplusplus
 }
 #endif

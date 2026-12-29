@@ -58,6 +58,32 @@ public static partial class CoreInterop
     [DllImport(NativeLibName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "ir_save_read_v2")]
     public static extern int SaveReadV2([MarshalAs(UnmanagedType.LPUTF8Str)] string pathUtf8, out SaveRecordV2 outRecord, out int outUsedBackup);
 
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MoveInput
+    {
+        public float MoveMagnitude;
+        public byte Sprint;
+        public byte Crouch;
+        public byte Jump;
+        public byte Grounded;
+        public byte InWater;
+        public byte OnLadder;
+        public float VerticalVel;
+        public float Dt;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MoveOutput
+    {
+        public uint State;
+        public float SpeedMs;
+        public float Stamina;
+        public float JumpImpulse;
+    }
+
+    [DllImport(NativeLibName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "ir_move_step")]
+    public static extern MoveOutput MoveStep(uint currentState, float stamina, MoveInput input);
+
     public static (bool Ok, string Summary) RunSelfCheck()
     {
         uint abi = AbiVersion();
