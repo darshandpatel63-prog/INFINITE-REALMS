@@ -191,7 +191,8 @@ jobs:
           }
           LINUX_SZ="$(du -sh exports/linux | cut -f1)"
           LINUX_LIST="$(ls -la exports/linux | tr '\n' ' ')"
-          echo "::notice title=Linux Export::OK (${LINUX_SZ}) files: ${LINUX_LIST}"
+          LINUX_LOG="$(grep -iE 'error|warning|dotnet|publish|data_|export' "$RUNNER_TEMP/export_linux.log" | tail -n 15 | tr '\n' ' ' || true)"
+          echo "::notice title=Linux Export::OK (${LINUX_SZ}) files: ${LINUX_LIST} | log: ${LINUX_LOG}"
 
       - name: Export Windows debug build
         run: |
@@ -201,7 +202,8 @@ jobs:
             cat "$RUNNER_TEMP/export_windows.log"; exit 1;
           }
           WIN_SZ="$(du -sh exports/windows | cut -f1)"
-          echo "::notice title=Windows Export::OK (${WIN_SZ})"
+          WIN_LIST="$(ls -la exports/windows | tr '\n' ' ')"
+          echo "::notice title=Windows Export::OK (${WIN_SZ}) files: ${WIN_LIST}"
 
       - name: Export Android debug APK
         run: |
@@ -211,11 +213,14 @@ jobs:
             cat "$RUNNER_TEMP/export_android.log"; exit 1;
           }
           APK_SZ="$(du -sh exports/android/InfiniteRealms-debug.apk | cut -f1)"
-          echo "::notice title=Android Export::OK (${APK_SZ})"
+          APK_CHECK="$(unzip -l exports/android/InfiniteRealms-debug.apk | grep -iE 'InfiniteRealms\.dll|libgodot|libcoreclr|assemblies' | head -n 15 | tr '\n' ' ' || true)"
+          ANDROID_LOG="$(grep -iE 'error|warning|dotnet|publish' "$RUNNER_TEMP/export_android.log" | tail -n 10 | tr '\n' ' ' || true)"
+          echo "::notice title=Android Export::OK (${APK_SZ}) contents: ${APK_CHECK} | log: ${ANDROID_LOG}"
 
       - name: Smoke-run exported Linux binary
         run: |
           set -euo pipefail
+          echo "::notice title=Linux temp/bin::$(find game/.godot/mono/temp/bin -maxdepth 3 2>/dev/null | tr '\n' ' ' || true)"
           chmod +x exports/linux/InfiniteRealms.x86_64
           ./exports/linux/InfiniteRealms.x86_64 --headless --rendering-driver dummy --quit-after 30 > "$RUNNER_TEMP/run_linux_export.log" 2>&1 || {
             echo "::error title=Linux exported binary failed::$(tail -n 25 "$RUNNER_TEMP/run_linux_export.log" | tr '\n' ' ')"
