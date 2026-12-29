@@ -169,36 +169,33 @@ jobs:
           EOF
           ls -la "$SDK_DIR/build-tools" "$SDK_DIR/platforms" | head -n 30
 
-      - name: Import project & export Linux, Windows, Android
+      - name: Build C# solution & headless import
         run: |
           set -euo pipefail
-          mkdir -p exports/linux exports/windows exports/android
+          dotnet build game/InfiniteRealms.csproj --configuration Debug > "$RUNNER_TEMP/dotnet_build.log" 2>&1 || {
+            echo "::error title=dotnet build failed::$(tail -n 20 "$RUNNER_TEMP/dotnet_build.log" | tr '\n' ' ')"
+            cat "$RUNNER_TEMP/dotnet_build.log"; exit 1;
+          }
           "$GODOT_EXE" --headless --path game --import --quit > "$RUNNER_TEMP/import.log" 2>&1 || {
             echo "::error title=Export import failed::$(tail -n 25 "$RUNNER_TEMP/import.log" | tr '\n' ' ')"
             cat "$RUNNER_TEMP/import.log"; exit 1;
           }
+          mkdir -p exports/linux exports/windows exports/android
 
-          # Linux debug export
+      - name: Export Linux debug build
+        run: |
+          set -euo pipefail
           "$GODOT_EXE" --headless --path game --export-debug "Linux" "../exports/linux/InfiniteRealms.x86_64" > "$RUNNER_TEMP/export_linux.log" 2>&1 || {
             echo "::error title=Linux export failed::$(tail -n 25 "$RUNNER_TEMP/export_linux.log" | tr '\n' ' ')"
             cat "$RUNNER_TEMP/export_linux.log"; exit 1;
           }
           LINUX_SZ="$(du -sh exports/linux | cut -f1)"
-          echo "::notice title=Linux Export::OK (${LINUX_SZ})"
+          LINUX_LIST="$(ls -la exports/linux | tr '\n' ' ')"
+          echo "::notice title=Linux Export::OK (${LINUX_SZ}) files: ${LINUX_LIST}"
 
-          # Smoke-run exported Linux binary
-          chmod +x exports/linux/InfiniteRealms.x86_64
-          ./exports/linux/InfiniteRealms.x86_64 --headless --quit-after 30 > "$RUNNER_TEMP/run_linux_export.log" 2>&1 || {
-            echo "::error title=Linux exported binary failed::$(tail -n 20 "$RUNNER_TEMP/run_linux_export.log" | tr '\n' ' ')"
-            cat "$RUNNER_TEMP/run_linux_export.log"; exit 1;
-          }
-          grep -F "INFINITE REALMS — Phase 0 Task 0.2 Boot" "$RUNNER_TEMP/run_linux_export.log" || {
-            echo "::error title=Linux export missing boot line::$(tail -n 20 "$RUNNER_TEMP/run_linux_export.log" | tr '\n' ' ')"
-            exit 1
-          }
-          echo "::notice title=Linux Export Run::PASS"
-
-          # Windows debug export
+      - name: Export Windows debug build
+        run: |
+          set -euo pipefail
           "$GODOT_EXE" --headless --path game --export-debug "Windows Desktop" "../exports/windows/InfiniteRealms.exe" > "$RUNNER_TEMP/export_windows.log" 2>&1 || {
             echo "::error title=Windows export failed::$(tail -n 25 "$RUNNER_TEMP/export_windows.log" | tr '\n' ' ')"
             cat "$RUNNER_TEMP/export_windows.log"; exit 1;
@@ -206,13 +203,29 @@ jobs:
           WIN_SZ="$(du -sh exports/windows | cut -f1)"
           echo "::notice title=Windows Export::OK (${WIN_SZ})"
 
-          # Android debug APK export
+      - name: Export Android debug APK
+        run: |
+          set -euo pipefail
           "$GODOT_EXE" --headless --path game --export-debug "Android" "../exports/android/InfiniteRealms-debug.apk" > "$RUNNER_TEMP/export_android.log" 2>&1 || {
-            echo "::error title=Android export failed::$(tail -n 30 "$RUNNER_TEMP/export_android.log" | tr '\n' ' ')"
+            echo "::error title=Android export failed::$(tail -n 35 "$RUNNER_TEMP/export_android.log" | tr '\n' ' ')"
             cat "$RUNNER_TEMP/export_android.log"; exit 1;
           }
           APK_SZ="$(du -sh exports/android/InfiniteRealms-debug.apk | cut -f1)"
           echo "::notice title=Android Export::OK (${APK_SZ})"
+
+      - name: Smoke-run exported Linux binary
+        run: |
+          set -euo pipefail
+          chmod +x exports/linux/InfiniteRealms.x86_64
+          ./exports/linux/InfiniteRealms.x86_64 --headless --rendering-driver dummy --quit-after 30 > "$RUNNER_TEMP/run_linux_export.log" 2>&1 || {
+            echo "::error title=Linux exported binary failed::$(tail -n 25 "$RUNNER_TEMP/run_linux_export.log" | tr '\n' ' ')"
+            cat "$RUNNER_TEMP/run_linux_export.log"; exit 1;
+          }
+          grep -F "INFINITE REALMS — Phase 0 Task 0.2 Boot" "$RUNNER_TEMP/run_linux_export.log" || {
+            echo "::error title=Linux export missing boot line::$(tail -n 20 "$RUNNER_TEMP/run_linux_export.log" | tr '\n' ' ')"
+            exit 1
+          }
+          echo "::notice title=Linux Export Run::PASS"
 
       - name: Upload Linux export artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
