@@ -13,6 +13,7 @@ use std::path::Path;
 pub mod movement;
 pub mod rng;
 pub mod save;
+pub mod survival;
 pub mod terrain;
 
 pub const ABI_VERSION: u32 = 1;

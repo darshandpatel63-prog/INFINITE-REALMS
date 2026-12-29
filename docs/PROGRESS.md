@@ -31,4 +31,9 @@ Updated alongside every task commit per `docs/AI_WORK_INSTRUCTIONS/HALF_GAME.md`
 ## Phase 2 — Opening and First Mission
 | Task | Description | Status | Commit | Notes |
 |---|---|---|---|---|
-| 2.1–2.6 | Story Bible, mission JSON + validator, MissionRunner, skippable opening, Kite guided descent, Silent Relay | VERIFIED (data schema + negative test); UI/cinematic runtime UNVERIFIED | pending | `docs/STORY_BIBLE/ASTER_SYSTEM_BIBLE.md`, `tools/validate_data.py` (`DATA_OK loc=28 missions=2`), `MissionRunner.cs` |
+| 2.1–2.6 | Story Bible, mission JSON + validator, MissionRunner, skippable opening, Kite guided descent, Silent Relay | VERIFIED (data schema + negative test); UI/cinematic runtime UNVERIFIED | `030c04d` | `docs/STORY_BIBLE/ASTER_SYSTEM_BIBLE.md`, `tools/validate_data.py` (`DATA_OK loc=28 missions=2`), `MissionRunner.cs` |
+
+## Phase 3 — Survival and Building
+| Task | Description | Status | Commit | Notes |
+|---|---|---|---|---|
+| 3.1–3.6 | Rust inventory property tests, gathering respawn, 20 recipes, vitals, grid building, 3 crops | VERIFIED (Rust 20/20 + Python data validator); 3D UI runtime UNVERIFIED | pending | `core/src/survival.rs`, `data/recipes.json` (20 recipes), `data/crops.json` (3 crops) |

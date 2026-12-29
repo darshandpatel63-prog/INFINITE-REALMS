@@ -1,0 +1,7 @@
+{
+  "crops": [
+    { "id": "crop.sunreed", "name": "Sunreed", "grow_seconds": 180, "yield_item": "fibre", "yield_count": 3, "water_needed": true },
+    { "id": "crop.dewmoss", "name": "Dewmoss", "grow_seconds": 240, "yield_item": "water", "yield_count": 2, "water_needed": true },
+    { "id": "crop.amberpod", "name": "Amberpod", "grow_seconds": 300, "yield_item": "ration_bar", "yield_count": 2, "water_needed": true }
+  ]
+}
