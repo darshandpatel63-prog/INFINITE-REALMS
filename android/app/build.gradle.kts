@@ -14,8 +14,8 @@ android {
         applicationId = "com.infiniterealms.game"
         minSdk = 24
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.2.0-native-g1"
+        versionCode = 3
+        versionName = "0.2.1-native-g1-fix"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -25,7 +25,8 @@ android {
             cmake {
                 cppFlags("-std=c++20")
                 arguments(
-                    "-DANDROID_STL=c++_shared",
+                    "-DANDROID_STL=c++_static",
+                    "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON",
                     "-DIR_BUILD_DESKTOP=OFF",
                     "-DIR_BUILD_TESTS=OFF"
                 )

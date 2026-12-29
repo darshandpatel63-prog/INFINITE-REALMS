@@ -57,6 +57,7 @@ public:
 
     // Autotest screenshot capture (writes binary PPM P6, converted to PNG in CI).
     bool save_framebuffer_ppm(const std::string& path) const;
+    const std::string& last_error() const { return last_error_; }
 
     // State getters for scripted tests.
     ScreenMode mode() const { return mode_; }
@@ -93,6 +94,7 @@ private:
     int width_ = 1280;
     int height_ = 720;
     bool initialized_ = false;
+    std::string last_error_;
     ScreenMode mode_ = ScreenMode::StartScreen;
     bool settings_open_ = false;
     bool first_person_ = false;

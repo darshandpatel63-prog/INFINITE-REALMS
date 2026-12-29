@@ -108,6 +108,7 @@ jobs:
           fi
           echo "::notice title=Android NDK::version=${NDK_VER} linker=${LINKER}"
           CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$LINKER" \
+          RUSTFLAGS="-C link-arg=-Wl,-soname,libinfinite_realms_core.so -C link-arg=-Wl,-z,max-page-size=16384" \
             cargo build --manifest-path core/Cargo.toml --release --target aarch64-linux-android
           cp core/target/aarch64-linux-android/release/libinfinite_realms_core.so native_dist/android-arm64/
 
@@ -208,11 +209,27 @@ jobs:
           name: rust-core-natives
           path: native_dist/
 
-      - name: Install SDL2, Mesa OpenGL software rasterizer & Xvfb
+      - name: Install SDL2, Mesa OpenGL software rasterizer, glslang & Xvfb
         run: |
           set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y -qq libsdl2-dev libgl1-mesa-dev libgl1-mesa-dri mesa-utils xvfb
+          sudo apt-get install -y -qq libsdl2-dev libgl1-mesa-dev libgl1-mesa-dri mesa-utils glslang-tools xvfb
+
+      - name: Validate all GLSL shaders as OpenGL ES 3.0 (#version 300 es)
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/gles3_shaders"
+          for f in shaders/*.vert shaders/*.frag; do
+            base="$(basename "$f")"
+            out="$RUNNER_TEMP/gles3_shaders/$base"
+            printf '#version 300 es\nprecision highp float;\nprecision highp int;\n' > "$out"
+            cat "$f" >> "$out"
+            if ! glslangValidator "$out" > "$RUNNER_TEMP/glsl_${base}.log" 2>&1; then
+              echo "::error title=GLES3 Shader Error (${base})::$(cat "$RUNNER_TEMP/glsl_${base}.log" | tr '\n' ' ')"
+              cat "$RUNNER_TEMP/glsl_${base}.log"; exit 1
+            fi
+          done
+          echo "::notice title=GLES3 Shader Validation::PASS (all 10 shaders valid under #version 300 es)"
 
       - name: Build native C++20 desktop engine (OpenGL 3.3 Core)
         run: |
@@ -357,6 +374,50 @@ jobs:
             exit 1
           fi
           echo "::notice title=Android Native APK::OK size=${APK_SZ} sha256=${APK_SHA} libs=[${APK_LIBS}]"
+
+          # Deep ELF inspection of native libraries inside APK
+          rm -rf "$RUNNER_TEMP/apk_inspect"
+          mkdir -p "$RUNNER_TEMP/apk_inspect"
+          unzip -q -o exports/android/InfiniteRealms-native-debug.apk -d "$RUNNER_TEMP/apk_inspect"
+          READELF="$(find "$SDK_DIR/ndk/$IR_NDK_VERSION/toolchains/llvm/prebuilt" -name 'llvm-readelf' | head -n 1 || command -v readelf)"
+          for so in libinfinite_realms_core.so libir_engine.so; do
+            SO_PATH="$RUNNER_TEMP/apk_inspect/lib/arm64-v8a/$so"
+            DYN="$("$READELF" -d "$SO_PATH")"
+            SONAME="$(echo "$DYN" | grep '(SONAME)' | sed 's/.*\[\(.*\)\].*/\1/' || true)"
+            NEEDED="$(echo "$DYN" | grep '(NEEDED)' | sed 's/.*\[\(.*\)\].*/\1/' | tr '\n' ' ' || true)"
+            ALIGNS="$("$READELF" -l "$SO_PATH" | awk '/LOAD/{getline; print}' | tr -s ' ' | tr '\n' ' ' || true)"
+            echo "::notice title=ELF ${so}::SONAME=[${SONAME}] NEEDED=[${NEEDED}] LOAD=[${ALIGNS}]"
+            if echo "$NEEDED" | grep -q '/'; then
+              echo "::error title=Bad DT_NEEDED Path (${so})::${NEEDED}"
+              exit 1
+            fi
+            if echo "$NEEDED" | grep -q 'libc++_shared.so'; then
+              echo "::error title=Unexpected libc++_shared (${so})::${NEEDED}"
+              exit 1
+            fi
+            if [ -z "$SONAME" ]; then
+              echo "::error title=Missing DT_SONAME (${so})::ELF has no SONAME"
+              exit 1
+            fi
+          done
+
+          # Verify APK manifest badging & DEX contains Kotlin entry classes
+          BADGING="$("$BT_DIR/aapt2" dump badging exports/android/InfiniteRealms-native-debug.apk | grep -E '^(package:|sdkVersion:|targetSdkVersion:|launchable-activity:|native-code:)' | tr '\n' ' ' || true)"
+          echo "::notice title=APK Badging::${BADGING}"
+          DEX_FILES="$(find "$RUNNER_TEMP/apk_inspect" -maxdepth 1 -name 'classes*.dex' | tr '\n' ' ')"
+          if [ -z "$DEX_FILES" ]; then
+            echo "::error title=Missing classes.dex::No DEX files inside APK"
+            exit 1
+          fi
+          if ! strings $DEX_FILES | grep -q 'Lcom/infiniterealms/game/MainActivity;'; then
+            echo "::error title=Missing MainActivity DEX::MainActivity not found in classes.dex"
+            exit 1
+          fi
+          if ! strings $DEX_FILES | grep -q 'Lcom/infiniterealms/game/NativeBridge;'; then
+            echo "::error title=Missing NativeBridge DEX::NativeBridge not found in classes.dex"
+            exit 1
+          fi
+          echo "::notice title=APK DEX Check::PASS (MainActivity & NativeBridge found in $(echo "$DEX_FILES" | wc -w) dex file(s))"
 
       - name: Upload native Android debug APK
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

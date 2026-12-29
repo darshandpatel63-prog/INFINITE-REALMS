@@ -60,6 +60,7 @@ if(ANDROID)
         "${IR_CORE_INCLUDE}"
     )
     target_compile_options(ir_engine PRIVATE -Wall -Wextra)
+    target_link_options(ir_engine PRIVATE "-Wl,-z,max-page-size=16384" "-Wl,-soname,libir_engine.so")
     target_link_libraries(ir_engine PRIVATE
         ir_engine_c
         infinite_realms_core

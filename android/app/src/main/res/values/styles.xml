@@ -1,5 +1,5 @@
 <resources>
-    <style name="Theme.InfiniteRealms" parent="android:Theme.DeviceDefault.NoActionBar.Fullscreen">
+    <style name="Theme.InfiniteRealms" parent="android:Theme.Black.NoTitleBar.Fullscreen">
         <item name="android:windowBackground">@android:color/black</item>
     </style>
 </resources>

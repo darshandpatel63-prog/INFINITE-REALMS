@@ -31,15 +31,19 @@ namespace {
 constexpr float kWaterLevel = -1.6f;
 constexpr uint64_t kWorldSeed = 20261229ULL;
 
-GLuint compile_shader(GLenum type, const char* body, const char* debug_name) {
+GLuint compile_shader(GLenum type, const char* body, const char* debug_name, std::string* out_err) {
 #if IR_GLES
-    std::string src = "#version 300 es\nprecision highp float;\n";
+    std::string src = "#version 300 es\nprecision highp float;\nprecision highp int;\n";
 #else
     std::string src = "#version 330 core\n";
 #endif
     src += body;
     const char* csrc = src.c_str();
     GLuint s = glCreateShader(type);
+    if (!s) {
+        if (out_err) *out_err = std::string("glCreateShader failed for ") + debug_name;
+        return 0;
+    }
     glShaderSource(s, 1, &csrc, nullptr);
     glCompileShader(s);
     GLint ok = 0;
@@ -48,15 +52,16 @@ GLuint compile_shader(GLenum type, const char* body, const char* debug_name) {
         char log[1024]{};
         glGetShaderInfoLog(s, sizeof(log) - 1, nullptr, log);
         IR_LOGE("Shader compile error (%s): %s", debug_name, log);
+        if (out_err) *out_err = std::string("Shader compile (") + debug_name + "): " + log;
         glDeleteShader(s);
         return 0;
     }
     return s;
 }
 
-GLuint link_program(const char* vs_src, const char* fs_src, const char* name) {
-    GLuint vs = compile_shader(GL_VERTEX_SHADER, vs_src, name);
-    GLuint fs = compile_shader(GL_FRAGMENT_SHADER, fs_src, name);
+GLuint link_program(const char* vs_src, const char* fs_src, const char* name, std::string* out_err) {
+    GLuint vs = compile_shader(GL_VERTEX_SHADER, vs_src, name, out_err);
+    GLuint fs = vs ? compile_shader(GL_FRAGMENT_SHADER, fs_src, name, out_err) : 0;
     if (!vs || !fs) {
         if (vs) glDeleteShader(vs);
         if (fs) glDeleteShader(fs);
@@ -74,6 +79,7 @@ GLuint link_program(const char* vs_src, const char* fs_src, const char* name) {
         char log[1024]{};
         glGetProgramInfoLog(prog, sizeof(log) - 1, nullptr, log);
         IR_LOGE("Program link error (%s): %s", name, log);
+        if (out_err) *out_err = std::string("Program link (") + name + "): " + log;
         glDeleteProgram(prog);
         return 0;
     }
@@ -214,8 +220,14 @@ float InfiniteRealmsEngine::sample_terrain_height(float x, float z) {
 bool InfiniteRealmsEngine::init(int width, int height) {
     width_ = width > 0 ? width : 1280;
     height_ = height > 0 ? height : 720;
+    last_error_.clear();
+
+    if (initialized_) {
+        shutdown();
+    }
 
     if (!init_shaders()) {
+        if (last_error_.empty()) last_error_ = "init_shaders() failed";
         return false;
     }
     build_geometry();
@@ -224,6 +236,10 @@ bool InfiniteRealmsEngine::init(int width, int height) {
 
     uint64_t tok = 0;
     int rc = ir_core_health_check(42ULL, &tok);
+    if (rc != 0) {
+        last_error_ = "ir_core_health_check failed rc=" + std::to_string(rc);
+        return false;
+    }
     IR_LOGI("ENGINE_INIT OK %dx%d abi=%u rc=%d health=%llu",
             width_, height_, ir_core_abi_version(), rc, static_cast<unsigned long long>(tok));
 
@@ -253,25 +269,29 @@ void InfiniteRealmsEngine::shutdown() {
     del_mesh(mesh_sphere_);
     del_mesh(mesh_cone_);
     del_mesh(mesh_cyl_);
-    if (sky_vao_) glDeleteVertexArrays(1, &sky_vao_);
-    if (sky_vbo_) glDeleteBuffers(1, &sky_vbo_);
-    if (hud_vao_) glDeleteVertexArrays(1, &hud_vao_);
-    if (hud_vbo_) glDeleteBuffers(1, &hud_vbo_);
-    if (prog_sky_) glDeleteProgram(prog_sky_);
-    if (prog_terrain_) glDeleteProgram(prog_terrain_);
-    if (prog_water_) glDeleteProgram(prog_water_);
-    if (prog_lit_) glDeleteProgram(prog_lit_);
-    if (prog_hud_) glDeleteProgram(prog_hud_);
+    if (sky_vao_) { glDeleteVertexArrays(1, &sky_vao_); sky_vao_ = 0; }
+    if (sky_vbo_) { glDeleteBuffers(1, &sky_vbo_); sky_vbo_ = 0; }
+    if (hud_vao_) { glDeleteVertexArrays(1, &hud_vao_); hud_vao_ = 0; }
+    if (hud_vbo_) { glDeleteBuffers(1, &hud_vbo_); hud_vbo_ = 0; }
+    if (prog_sky_) { glDeleteProgram(prog_sky_); prog_sky_ = 0; }
+    if (prog_terrain_) { glDeleteProgram(prog_terrain_); prog_terrain_ = 0; }
+    if (prog_water_) { glDeleteProgram(prog_water_); prog_water_ = 0; }
+    if (prog_lit_) { glDeleteProgram(prog_lit_); prog_lit_ = 0; }
+    if (prog_hud_) { glDeleteProgram(prog_hud_); prog_hud_ = 0; }
     initialized_ = false;
 }
 
 bool InfiniteRealmsEngine::init_shaders() {
-    prog_sky_ = link_program(ir::shaders::kSkyVert, ir::shaders::kSkyFrag, "sky");
-    prog_terrain_ = link_program(ir::shaders::kTerrainVert, ir::shaders::kTerrainFrag, "terrain");
-    prog_water_ = link_program(ir::shaders::kWaterVert, ir::shaders::kWaterFrag, "water");
-    prog_lit_ = link_program(ir::shaders::kLitVert, ir::shaders::kLitFrag, "lit");
-    prog_hud_ = link_program(ir::shaders::kHudVert, ir::shaders::kHudFrag, "hud");
-    return prog_sky_ && prog_terrain_ && prog_water_ && prog_lit_ && prog_hud_;
+    prog_sky_ = link_program(ir::shaders::kSkyVert, ir::shaders::kSkyFrag, "sky", &last_error_);
+    if (!prog_sky_) return false;
+    prog_terrain_ = link_program(ir::shaders::kTerrainVert, ir::shaders::kTerrainFrag, "terrain", &last_error_);
+    if (!prog_terrain_) return false;
+    prog_water_ = link_program(ir::shaders::kWaterVert, ir::shaders::kWaterFrag, "water", &last_error_);
+    if (!prog_water_) return false;
+    prog_lit_ = link_program(ir::shaders::kLitVert, ir::shaders::kLitFrag, "lit", &last_error_);
+    if (!prog_lit_) return false;
+    prog_hud_ = link_program(ir::shaders::kHudVert, ir::shaders::kHudFrag, "hud", &last_error_);
+    return prog_hud_ != 0;
 }
 
 void InfiniteRealmsEngine::build_geometry() {

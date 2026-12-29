@@ -1,12 +1,21 @@
 package com.infiniterealms.game
 
 object NativeBridge {
-    init {
+    @Volatile
+    private var loaded: Boolean = false
+
+    @Synchronized
+    fun ensureLoaded() {
+        if (loaded) return
         System.loadLibrary("infinite_realms_core")
         System.loadLibrary("ir_engine")
+        loaded = true
     }
 
+    fun isLoaded(): Boolean = loaded
+
     external fun nativeInit(width: Int, height: Int): Boolean
+    external fun nativeGetLastError(): String
     external fun nativeResize(width: Int, height: Int)
     external fun nativeStepAndRender()
     external fun nativePointerDown(pointerId: Int, x: Float, y: Float)
