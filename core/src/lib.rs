@@ -12,6 +12,7 @@ use std::path::Path;
 
 pub mod rng;
 pub mod save;
+pub mod terrain;
 
 pub const ABI_VERSION: u32 = 1;
 
