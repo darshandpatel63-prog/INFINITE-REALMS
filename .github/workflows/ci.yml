@@ -20,6 +20,7 @@ env:
   GODOT_TEMPLATES_ARCHIVE: "Godot_v4.8-stable_mono_export_templates.tpz"
   DOTNET_CLI_TELEMETRY_OPTOUT: "1"
   DOTNET_NOLOGO: "1"
+  EXPECTED_CORE_CHECK: "CORE_OK abi=1 rc=0 health=13943244663511787050 seed=17036721771808058435"
 
 jobs:
   repo-hygiene:
@@ -40,12 +41,90 @@ jobs:
           fi
           echo "OK: no forbidden secret/key files tracked."
 
-  godot-dotnet-smoke:
-    name: Godot 4.8 (.NET) build & headless smoke
+  rust-core:
+    name: Rust core tests, C ABI & cross-compiles
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Ensure Rust toolchain and targets
+        run: |
+          set -euo pipefail
+          rustc --version
+          cargo --version
+          rustup target add aarch64-linux-android x86_64-pc-windows-gnu
+          echo "::notice title=Rust Version::$(rustc --version)"
+
+      - name: Format check & unit tests (core/)
+        run: |
+          set -euo pipefail
+          cargo fmt --manifest-path core/Cargo.toml -- --check
+          cargo test --manifest-path core/Cargo.toml
+
+      - name: Build Linux x86_64 cdylib & run C99 ABI test
+        run: |
+          set -euo pipefail
+          cargo build --manifest-path core/Cargo.toml --release
+          gcc -std=c99 -Wall -Wextra -Werror -Icore/include tests/c_abi/test_abi.c \
+            -Lcore/target/release -linfinite_realms_core \
+            -Wl,-rpath,"$(pwd)/core/target/release" -o "$RUNNER_TEMP/test_abi"
+          OUT="$("$RUNNER_TEMP/test_abi")"
+          echo "::notice title=C ABI Test::${OUT}"
+          echo "$OUT" | grep -F "C_ABI_OK abi=1 health=13943244663511787050 seed=17036721771808058435"
+
+      - name: Cross-compile Android arm64-v8a & Windows x86_64 cdylib
+        run: |
+          set -euo pipefail
+          mkdir -p native_dist/linux-x86_64 native_dist/android-arm64 native_dist/windows-x86_64
+          cp core/target/release/libinfinite_realms_core.so native_dist/linux-x86_64/
+
+          # Android arm64-v8a via preinstalled runner NDK
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          NDK_DIR="$(find "$SDK_DIR/ndk" -maxdepth 1 -mindepth 1 -type d 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -z "$NDK_DIR" ]; then
+            echo "::error title=Android NDK missing::No NDK directory under $SDK_DIR/ndk"
+            exit 1
+          fi
+          NDK_VER="$(basename "$NDK_DIR")"
+          LINKER="$(find "$NDK_DIR/toolchains/llvm/prebuilt" -name 'aarch64-linux-android24-clang' | head -n 1 || true)"
+          if [ -z "$LINKER" ]; then
+            LINKER="$(find "$NDK_DIR/toolchains/llvm/prebuilt" -name 'aarch64-linux-android*-clang' | sort -V | head -n 1 || true)"
+          fi
+          echo "::notice title=Android NDK::version=${NDK_VER} linker=${LINKER}"
+          CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$LINKER" \
+            cargo build --manifest-path core/Cargo.toml --release --target aarch64-linux-android
+          cp core/target/aarch64-linux-android/release/libinfinite_realms_core.so native_dist/android-arm64/
+
+          # Windows x86_64 via mingw-w64 (install if missing)
+          if ! command -v x86_64-w64-mingw32-gcc >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq gcc-mingw-w64-x86-64
+          fi
+          CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc \
+            cargo build --manifest-path core/Cargo.toml --release --target x86_64-pc-windows-gnu
+          cp core/target/x86_64-pc-windows-gnu/release/infinite_realms_core.dll native_dist/windows-x86_64/
+          echo "::notice title=Rust Natives Built::$(find native_dist -type f -exec ls -lh {} + | tr '\n' ' ')"
+
+      - name: Upload native Rust libraries
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rust-core-natives
+          path: native_dist/
+          retention-days: 7
+
+  godot-dotnet-smoke:
+    name: Godot 4.8 (.NET) build & headless smoke
+    needs: [rust-core]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download Rust native libraries
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: rust-core-natives
+          path: native_dist/
 
       - name: Setup .NET 10 SDK
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -90,33 +169,40 @@ jobs:
             echo "::error title=godot import failed::$(tail -n 20 "$RUNNER_TEMP/godot_import.log" | tr '\n' ' ')"
             cat "$RUNNER_TEMP/godot_import.log"; exit 1;
           }
-          cat "$RUNNER_TEMP/godot_import.log"
 
-      - name: Headless Godot smoke run
+      - name: Headless Godot smoke run (with Rust core P/Invoke)
         run: |
           set -euo pipefail
-          "$GODOT_EXE" --headless --path game --quit-after 60 > "$RUNNER_TEMP/godot_run.log" 2>&1 || {
+          LD_LIBRARY_PATH="$(pwd)/native_dist/linux-x86_64:${LD_LIBRARY_PATH:-}" \
+            "$GODOT_EXE" --headless --path game --quit-after 60 > "$RUNNER_TEMP/godot_run.log" 2>&1 || {
             echo "::error title=godot smoke exit nonzero::$(tail -n 20 "$RUNNER_TEMP/godot_run.log" | tr '\n' ' ')"
             cat "$RUNNER_TEMP/godot_run.log"; exit 1;
           }
           cat "$RUNNER_TEMP/godot_run.log"
-          grep -F "INFINITE REALMS — Phase 0 Task 0.2 Boot" "$RUNNER_TEMP/godot_run.log" || {
-            echo "::error title=Missing boot log::$(tail -n 20 "$RUNNER_TEMP/godot_run.log" | tr '\n' ' ')"
+          grep -F "INFINITE REALMS — Phase 0 Task 0.2 Boot" "$RUNNER_TEMP/godot_run.log"
+          grep -F "$EXPECTED_CORE_CHECK" "$RUNNER_TEMP/godot_run.log" || {
+            echo "::error title=Rust core check failed::$(tail -n 25 "$RUNNER_TEMP/godot_run.log" | tr '\n' ' ')"
             exit 1
           }
           if grep -nE "SCRIPT ERROR|^ERROR:" "$RUNNER_TEMP/godot_run.log"; then
             echo "::error title=Godot runtime errors::$(grep -nE 'SCRIPT ERROR|^ERROR:' "$RUNNER_TEMP/godot_run.log" | head -n 10 | tr '\n' ' ')"
             exit 1
           fi
-          echo "::notice title=Godot Smoke::PASS (boot string found, zero errors)"
+          echo "::notice title=Godot Smoke + Rust FFI::PASS (${EXPECTED_CORE_CHECK})"
 
   export-builds:
     name: Export Linux, Windows & Android debug APK
-    needs: [repo-hygiene, godot-dotnet-smoke]
+    needs: [repo-hygiene, rust-core, godot-dotnet-smoke]
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download Rust native libraries
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: rust-core-natives
+          path: native_dist/
 
       - name: Setup .NET 10 SDK
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -142,7 +228,6 @@ jobs:
           mkdir -p tpl
           unzip -q "${GODOT_TEMPLATES_ARCHIVE}" -d tpl
           mv tpl/templates/* "$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_DIR}/"
-          ls -lh "$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_DIR}/" | head -n 20
 
       - name: Prepare ephemeral debug keystore & Godot editor settings for Android
         run: |
@@ -156,7 +241,6 @@ jobs:
             -alias androiddebugkey \
             -keyalg RSA -keysize 2048 -validity 365 \
             -dname "CN=Android Debug,O=InfiniteRealmsCI,C=US" >/dev/null 2>&1
-          echo "::notice title=Android SDK::SDK=${SDK_DIR} JAVA=${JAVA_DIR}"
           cat > "$HOME/.config/godot/editor_settings-4.8.tres" <<EOF
           [gd_resource type="EditorSettings" format=3]
 
@@ -167,7 +251,6 @@ jobs:
           export/android/debug_keystore_user = "androiddebugkey"
           export/android/debug_keystore_pass = "android"
           EOF
-          ls -la "$SDK_DIR/build-tools" "$SDK_DIR/platforms" | head -n 30
 
       - name: Build C# solution & headless import
         run: |
@@ -182,67 +265,80 @@ jobs:
           }
           mkdir -p exports/linux exports/windows exports/android
 
-      - name: Export Linux debug build
+      - name: Export Linux debug build & bundle Rust core
         run: |
           set -euo pipefail
           "$GODOT_EXE" --headless --path game --export-debug "Linux" "../exports/linux/InfiniteRealms.x86_64" > "$RUNNER_TEMP/export_linux.log" 2>&1 || {
             echo "::error title=Linux export failed::$(tail -n 25 "$RUNNER_TEMP/export_linux.log" | tr '\n' ' ')"
             cat "$RUNNER_TEMP/export_linux.log"; exit 1;
           }
-          LINUX_SZ="$(du -sh exports/linux | cut -f1)"
-          LINUX_LIST="$(ls -la exports/linux | tr '\n' ' ')"
-          LINUX_DLL="$(find exports/linux -name 'InfiniteRealms.dll' | head -n 1 || true)"
-          if [ -z "$LINUX_DLL" ]; then
-            echo "::error title=Linux export missing .NET assembly::files: ${LINUX_LIST} log: $(grep -iE 'error|warning' "$RUNNER_TEMP/export_linux.log" | tail -n 10 | tr '\n' ' ')"
-            cat "$RUNNER_TEMP/export_linux.log"; exit 1;
+          LINUX_DATA="$(find exports/linux -maxdepth 1 -type d -name 'data_*' | head -n 1 || true)"
+          if [ -z "$LINUX_DATA" ] || [ ! -f "$LINUX_DATA/InfiniteRealms.dll" ]; then
+            echo "::error title=Linux export missing .NET assembly::$(ls -la exports/linux | tr '\n' ' ')"
+            exit 1
           fi
-          echo "::notice title=Linux Export::OK (${LINUX_SZ}) dll=${LINUX_DLL}"
+          cp native_dist/linux-x86_64/libinfinite_realms_core.so "$LINUX_DATA/"
+          cp native_dist/linux-x86_64/libinfinite_realms_core.so exports/linux/
+          echo "::notice title=Linux Export::OK ($(du -sh exports/linux | cut -f1)) bundled libinfinite_realms_core.so"
 
-      - name: Export Windows debug build
+      - name: Export Windows debug build & bundle Rust core
         run: |
           set -euo pipefail
           "$GODOT_EXE" --headless --path game --export-debug "Windows Desktop" "../exports/windows/InfiniteRealms.exe" > "$RUNNER_TEMP/export_windows.log" 2>&1 || {
             echo "::error title=Windows export failed::$(tail -n 25 "$RUNNER_TEMP/export_windows.log" | tr '\n' ' ')"
             cat "$RUNNER_TEMP/export_windows.log"; exit 1;
           }
-          WIN_SZ="$(du -sh exports/windows | cut -f1)"
-          WIN_DLL="$(find exports/windows -name 'InfiniteRealms.dll' | head -n 1 || true)"
-          if [ -z "$WIN_DLL" ]; then
-            echo "::error title=Windows export missing .NET assembly::$(grep -iE 'error|warning' "$RUNNER_TEMP/export_windows.log" | tail -n 10 | tr '\n' ' ')"
-            cat "$RUNNER_TEMP/export_windows.log"; exit 1;
+          WIN_DATA="$(find exports/windows -maxdepth 1 -type d -name 'data_*' | head -n 1 || true)"
+          if [ -z "$WIN_DATA" ] || [ ! -f "$WIN_DATA/InfiniteRealms.dll" ]; then
+            echo "::error title=Windows export missing .NET assembly::$(ls -la exports/windows | tr '\n' ' ')"
+            exit 1
           fi
-          echo "::notice title=Windows Export::OK (${WIN_SZ}) dll=${WIN_DLL}"
+          cp native_dist/windows-x86_64/infinite_realms_core.dll "$WIN_DATA/"
+          cp native_dist/windows-x86_64/infinite_realms_core.dll exports/windows/
+          echo "::notice title=Windows Export::OK ($(du -sh exports/windows | cut -f1)) bundled infinite_realms_core.dll"
 
-      - name: Export Android debug APK
+      - name: Export Android debug APK & inject arm64 Rust core
         run: |
           set -euo pipefail
           "$GODOT_EXE" --headless --path game --export-debug "Android" "../exports/android/InfiniteRealms-debug.apk" > "$RUNNER_TEMP/export_android.log" 2>&1 || {
             echo "::error title=Android export failed::$(tail -n 35 "$RUNNER_TEMP/export_android.log" | tr '\n' ' ')"
             cat "$RUNNER_TEMP/export_android.log"; exit 1;
           }
+          # Package Rust arm64-v8a cdylib into APK lib/arm64-v8a/ and re-sign with ephemeral debug keystore
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          BT_DIR="$(find "$SDK_DIR/build-tools" -maxdepth 1 -mindepth 1 -type d | sort -V | tail -n 1)"
+          mkdir -p "$RUNNER_TEMP/apk_inject/lib/arm64-v8a"
+          cp native_dist/android-arm64/libinfinite_realms_core.so "$RUNNER_TEMP/apk_inject/lib/arm64-v8a/"
+          (cd "$RUNNER_TEMP/apk_inject" && zip -q -r "$GITHUB_WORKSPACE/exports/android/InfiniteRealms-debug.apk" lib/arm64-v8a/libinfinite_realms_core.so)
+          rm -f "$RUNNER_TEMP/aligned.apk"
+          "$BT_DIR/zipalign" -f -p 4 exports/android/InfiniteRealms-debug.apk "$RUNNER_TEMP/aligned.apk"
+          "$BT_DIR/apksigner" sign \
+            --ks "$RUNNER_TEMP/debug.keystore" \
+            --ks-pass pass:android --key-pass pass:android \
+            --ks-key-alias androiddebugkey \
+            --out exports/android/InfiniteRealms-debug.apk \
+            "$RUNNER_TEMP/aligned.apk"
+          "$BT_DIR/apksigner" verify exports/android/InfiniteRealms-debug.apk
           APK_SZ="$(du -sh exports/android/InfiniteRealms-debug.apk | cut -f1)"
-          APK_CHECK="$(unzip -l exports/android/InfiniteRealms-debug.apk | grep -iE 'InfiniteRealms|libgodot|libcoreclr|assemblies' | head -n 20 | tr '\n' ' ' || true)"
-          ANDROID_LOG="$(grep -iE 'error|warning|dotnet|publish' "$RUNNER_TEMP/export_android.log" | tail -n 10 | tr '\n' ' ' || true)"
-          if ! echo "$APK_CHECK" | grep -qi "InfiniteRealms"; then
-            echo "::error title=Android APK missing .NET assembly::contents=${APK_CHECK} log=${ANDROID_LOG}"
-            exit 1
-          fi
-          echo "::notice title=Android Export::OK (${APK_SZ}) contents: ${APK_CHECK}"
+          APK_CHECK="$(unzip -l exports/android/InfiniteRealms-debug.apk | grep -E 'InfiniteRealms\.dll|libgodot_android\.so|libinfinite_realms_core\.so' | tr '\n' ' ' || true)"
+          echo "$APK_CHECK" | grep -q "InfiniteRealms.dll"
+          echo "$APK_CHECK" | grep -q "libinfinite_realms_core.so"
+          echo "::notice title=Android Export::OK (${APK_SZ}) verified contents: ${APK_CHECK}"
 
-      - name: Smoke-run exported Linux binary
+      - name: Smoke-run exported Linux binary (verifies Rust core P/Invoke)
         run: |
           set -euo pipefail
-          echo "::notice title=Linux temp/bin::$(find game/.godot/mono/temp/bin -maxdepth 3 2>/dev/null | tr '\n' ' ' || true)"
           chmod +x exports/linux/InfiniteRealms.x86_64
           ./exports/linux/InfiniteRealms.x86_64 --headless --rendering-driver dummy --quit-after 30 > "$RUNNER_TEMP/run_linux_export.log" 2>&1 || {
             echo "::error title=Linux exported binary failed::$(tail -n 25 "$RUNNER_TEMP/run_linux_export.log" | tr '\n' ' ')"
             cat "$RUNNER_TEMP/run_linux_export.log"; exit 1;
           }
-          grep -F "INFINITE REALMS — Phase 0 Task 0.2 Boot" "$RUNNER_TEMP/run_linux_export.log" || {
-            echo "::error title=Linux export missing boot line::$(tail -n 20 "$RUNNER_TEMP/run_linux_export.log" | tr '\n' ' ')"
+          grep -F "INFINITE REALMS — Phase 0 Task 0.2 Boot" "$RUNNER_TEMP/run_linux_export.log"
+          grep -F "$EXPECTED_CORE_CHECK" "$RUNNER_TEMP/run_linux_export.log" || {
+            echo "::error title=Linux export Rust core failed::$(tail -n 25 "$RUNNER_TEMP/run_linux_export.log" | tr '\n' ' ')"
             exit 1
           }
-          echo "::notice title=Linux Export Run::PASS"
+          echo "::notice title=Linux Export Run::PASS (${EXPECTED_CORE_CHECK})"
 
       - name: Upload Linux export artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

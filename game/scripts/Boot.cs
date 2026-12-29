@@ -3,8 +3,7 @@ using Godot;
 namespace InfiniteRealms;
 
 /// <summary>
-/// Minimal Task 0.2 bootstrap node confirming Godot 4.8 .NET loads C# cleanly.
-/// No gameplay logic belongs here.
+/// Bootstrap node verifying Godot 4.8 .NET and the Rust core C ABI boundary.
 /// </summary>
 public partial class Boot : Node
 {
@@ -13,5 +12,21 @@ public partial class Boot : Node
     public override void _Ready()
     {
         GD.Print(BuildLabel);
+        try
+        {
+            var (ok, summary) = CoreInterop.RunSelfCheck();
+            if (ok)
+            {
+                GD.Print(summary);
+            }
+            else
+            {
+                GD.PushError(summary);
+            }
+        }
+        catch (System.Exception ex)
+        {
+            GD.PushError($"CORE_LOAD_ERROR: {ex.GetType().Name}: {ex.Message}");
+        }
     }
 }

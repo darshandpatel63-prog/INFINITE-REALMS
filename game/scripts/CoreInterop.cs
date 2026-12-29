@@ -1,0 +1,44 @@
+using System.Runtime.InteropServices;
+
+namespace InfiniteRealms;
+
+/// <summary>
+/// P/Invoke boundary into the authoritative Rust core via the C ABI defined in
+/// <c>core/include/infinite_realms_core.h</c>.
+/// Keep this class thin: no game rules may be duplicated in C#.
+/// </summary>
+public static partial class CoreInterop
+{
+    public const string NativeLibName = "infinite_realms_core";
+    public const uint ExpectedAbiVersion = 1;
+
+    public const int StatusOk = 0;
+    public const int StatusNullPtr = 1;
+    public const int StatusInvalidArg = 2;
+    public const int StatusIoError = 3;
+    public const int StatusCorruptData = 4;
+    public const int StatusUnsupportedVersion = 5;
+    public const int StatusPanic = 99;
+
+    [DllImport(NativeLibName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "ir_core_abi_version")]
+    public static extern uint AbiVersion();
+
+    [DllImport(NativeLibName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "ir_core_mix64")]
+    public static extern ulong Mix64(ulong value);
+
+    [DllImport(NativeLibName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "ir_core_chunk_seed")]
+    public static extern ulong ChunkSeed(ulong worldSeed, int chunkX, int chunkZ);
+
+    [DllImport(NativeLibName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "ir_core_health_check")]
+    public static extern int HealthCheckRaw(ulong seed, out ulong outToken);
+
+    public static (bool Ok, string Summary) RunSelfCheck()
+    {
+        uint abi = AbiVersion();
+        int rc = HealthCheckRaw(42UL, out ulong token);
+        ulong seed = ChunkSeed(12345UL, 3, -7);
+        bool ok = abi == ExpectedAbiVersion && rc == StatusOk && token != 0UL && seed != 0UL;
+        string summary = $"CORE_{(ok ? "OK" : "FAIL")} abi={abi} rc={rc} health={token} seed={seed}";
+        return (ok, summary);
+    }
+}
