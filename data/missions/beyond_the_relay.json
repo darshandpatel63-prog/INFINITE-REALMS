@@ -1,0 +1,35 @@
+{
+  "id": "mission.beyond_the_relay",
+  "version": 1,
+  "localization_key": "mission.beyond_the_relay.title",
+  "prerequisites": ["mission.silent_relay"],
+  "start_condition": "kite_flight_systems_ready",
+  "end_condition": "returned_from_khoros_moon",
+  "location": "body.selene_shard",
+  "environment": {
+    "weather": "vacuum",
+    "gravity_m_s2": 1.8,
+    "breathable": false
+  },
+  "npcs": ["npc.mira_kest", "npc.oro"],
+  "objectives": [
+    { "id": "launch_orbit", "type": "ascend_orbit", "target": "body.varuna_minor", "count": 1, "checkpoint": "cp_orbit" },
+    { "id": "travel_moon", "type": "navigate_body", "target": "body.selene_shard", "count": 1, "checkpoint": "cp_moon_orbit" },
+    { "id": "scan_beacon", "type": "scan", "target": "moon_beacon", "count": 1, "checkpoint": "cp_moon_scan" },
+    { "id": "return_home", "type": "land_body", "target": "body.varuna_minor", "count": 1, "checkpoint": "cp_returned" }
+  ],
+  "rewards": {
+    "xp": 500,
+    "items": [{ "id": "solar_cell", "count": 2 }, { "id": "crystal_shard", "count": 5 }]
+  },
+  "failure_recovery": {
+    "mode": "respawn_at_checkpoint",
+    "ui_key": "ui.retry_mission",
+    "max_progress_loss_steps": 1
+  },
+  "checkpoints": ["cp_orbit", "cp_moon_orbit", "cp_moon_scan", "cp_returned"],
+  "validation_rules": {
+    "requires_unique_objectives": true,
+    "requires_modular_craft_check": true
+  }
+}

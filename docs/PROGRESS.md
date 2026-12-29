@@ -26,4 +26,9 @@ Updated alongside every task commit per `docs/AI_WORK_INSTRUCTIONS/HALF_GAME.md`
 | 1.5 | 1 km² Varuna-Minor test region (terrain, rocks, flora, water, sun, LOD) | PARTIAL (CI compile; device FPS UNVERIFIED) | pending | `VarunaRegion.cs` MultiMesh + `water.gdshader` + sun cycle |
 | 1.6 | Settings (Low/Balanced/High, sensitivity, audio) | PARTIAL (CI compile) | pending | `GameSettings.cs` persisted to `user://settings.json` |
 | 1.7 | Save/load player + world changes, 3 slots with backup | VERIFIED (Rust/C ABI) | pending | `SaveManager.cs` wired to Rust `save.rs` |
-| 1.8 | Debug overlay (FPS, frame time, memory; debug builds only) | PARTIAL (CI compile) | pending | `DebugOverlay.cs` guarded by `#if DEBUG` |
+| 1.8 | Debug overlay (FPS, frame time, memory; debug builds only) | PARTIAL (CI compile) | `19726e6` | `DebugOverlay.cs` guarded by `#if DEBUG` |
+
+## Phase 2 — Opening and First Mission
+| Task | Description | Status | Commit | Notes |
+|---|---|---|---|---|
+| 2.1–2.6 | Story Bible, mission JSON + validator, MissionRunner, skippable opening, Kite guided descent, Silent Relay | VERIFIED (data schema + negative test); UI/cinematic runtime UNVERIFIED | pending | `docs/STORY_BIBLE/ASTER_SYSTEM_BIBLE.md`, `tools/validate_data.py` (`DATA_OK loc=28 missions=2`), `MissionRunner.cs` |

@@ -41,6 +41,9 @@ jobs:
           fi
           echo "OK: no forbidden secret/key files tracked."
 
+      - name: Validate JSON data schemas (missions, localization, recipes, crops, bodies)
+        run: python3 tools/validate_data.py
+
   rust-core:
     name: Rust core tests, C ABI & cross-compiles
     runs-on: ubuntu-24.04
