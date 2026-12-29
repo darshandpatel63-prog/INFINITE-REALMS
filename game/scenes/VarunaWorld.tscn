@@ -1,0 +1,92 @@
+[gd_scene load_steps=13 format=3]
+
+[ext_resource type="Script" path="res://scripts/VarunaWorld.cs" id="1_world"]
+[ext_resource type="Script" path="res://scripts/VarunaRegion.cs" id="2_region"]
+[ext_resource type="Script" path="res://scripts/PlayerController.cs" id="3_player"]
+[ext_resource type="Script" path="res://scripts/PlayerAnimController.cs" id="4_anim"]
+[ext_resource type="Script" path="res://scripts/TouchHud.cs" id="5_hud"]
+[ext_resource type="Script" path="res://scripts/SettingsPanel.cs" id="6_settings"]
+[ext_resource type="Script" path="res://scripts/DebugOverlay.cs" id="7_debug"]
+
+[sub_resource type="CapsuleShape3D" id="CapsuleShape3D_player"]
+radius = 0.42
+height = 1.8
+
+[sub_resource type="CapsuleMesh" id="CapsuleMesh_torso"]
+radius = 0.34
+height = 1.15
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_suit"]
+albedo_color = Color(0.86, 0.91, 0.96, 1)
+roughness = 0.42
+
+[sub_resource type="SphereMesh" id="SphereMesh_helmet"]
+radius = 0.27
+height = 0.54
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_visor"]
+albedo_color = Color(0.15, 0.72, 0.96, 1)
+emission_enabled = true
+emission = Color(0.15, 0.65, 0.95, 1)
+emission_energy_multiplier = 1.2
+roughness = 0.12
+
+[sub_resource type="BoxMesh" id="BoxMesh_pack"]
+size = Vector3(0.42, 0.56, 0.24)
+
+[node name="VarunaWorld" type="Node3D"]
+script = ExtResource("1_world")
+
+[node name="VarunaRegion" type="Node3D" parent="."]
+script = ExtResource("2_region")
+
+[node name="Player" type="CharacterBody3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.5, 0)
+script = ExtResource("3_player")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Player"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.9, 0)
+shape = SubResource("CapsuleShape3D_player")
+
+[node name="VisualRig" type="Node3D" parent="Player"]
+script = ExtResource("4_anim")
+
+[node name="Body" type="MeshInstance3D" parent="Player/VisualRig"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.78, 0)
+mesh = SubResource("CapsuleMesh_torso")
+surface_material_override/0 = SubResource("StandardMaterial3D_suit")
+
+[node name="Helmet" type="MeshInstance3D" parent="Player/VisualRig"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.56, 0)
+mesh = SubResource("SphereMesh_helmet")
+surface_material_override/0 = SubResource("StandardMaterial3D_suit")
+
+[node name="Visor" type="MeshInstance3D" parent="Player/VisualRig"]
+transform = Transform3D(1, 0, 0, 0, 0.7, 0, 0, 0, 0.65, 0, 1.56, -0.17)
+mesh = SubResource("SphereMesh_helmet")
+surface_material_override/0 = SubResource("StandardMaterial3D_visor")
+
+[node name="Pack" type="MeshInstance3D" parent="Player/VisualRig"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.98, 0.30)
+mesh = SubResource("BoxMesh_pack")
+surface_material_override/0 = SubResource("StandardMaterial3D_suit")
+
+[node name="CameraPivot" type="Node3D" parent="Player"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.65, 0)
+
+[node name="SpringArm3D" type="SpringArm3D" parent="Player/CameraPivot"]
+spring_length = 5.5
+
+[node name="Camera3D" type="Camera3D" parent="Player/CameraPivot/SpringArm3D"]
+current = true
+far = 1200.0
+
+[node name="TouchHud" type="CanvasLayer" parent="."]
+script = ExtResource("5_hud")
+
+[node name="SettingsPanel" type="CanvasLayer" parent="."]
+visible = false
+script = ExtResource("6_settings")
+
+[node name="DebugOverlay" type="CanvasLayer" parent="."]
+script = ExtResource("7_debug")

@@ -26,8 +26,8 @@ Governed by `docs/AI_WORK_INSTRUCTIONS/AUDIT_AND_NEXT.md`.
 ## Fix Plan Gates (Part 2 of `AUDIT_AND_NEXT.md`)
 | Gate | Description | Status | Commit | CI / Screenshot Evidence | Notes |
 |---|---|---|---|---|---|
-| **F0** | Screenshot & scripted-play harness in CI; honest `PROGRESS.md` & report | IN PROGRESS | pending | Awaiting CI `ci-screenshots` artifact | `AutoTestHarness.cs`, `tools/check_screenshot.py`, `xvfb-run` + Lavapipe/llvmpipe |
-| **G1** | Start screen -> world; Rust movement; dual camera; touch controls; region/water/sun; settings; debug overlay | NOT STARTED | — | — | Requires owner APK install confirmation before G2 |
+| **F0** | Screenshot & scripted-play harness in CI; honest `PROGRESS.md` & report | **VERIFIED** | see `git log` | [52457166215](https://github.com/darshandpatel63-prog/INFINITE-REALMS/actions/runs/52457166215) — `f0_boot.png` (`1280x720`, `33414 B`, `vulkan-lavapipe`) | `ci-screenshots` artifact uploaded & verified |
+| **G1** | Start screen -> world; Rust movement; dual camera; touch controls; region/water/sun; settings; debug overlay | IN PROGRESS | pending | Awaiting CI run with 4 screenshots | Requires owner APK install confirmation before G2 |
 | **G2** | Save v3 (inventory, buildings, crops, parts, mission state); migrate v1 & v2 | NOT STARTED | — | — | — |
 | **G3** | Cinematic, dialogue/objective UI, Silent Relay playable | NOT STARTED | — | — | Stop for Claude audit & owner APK check |
 | **G4** | Export survival rules; gathering, inventory/crafting UI, building, farming | NOT STARTED | — | — | — |

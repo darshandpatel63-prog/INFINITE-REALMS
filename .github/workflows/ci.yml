@@ -230,11 +230,11 @@ jobs:
           echo "::notice title=Godot Smoke + Rust FFI::PASS (${EXPECTED_CORE_CHECK})"
 
   screenshot-autotest:
-    name: Scripted game autotest & screenshot capture (F0)
+    name: Scripted game autotest & screenshot capture (G1)
     needs: [rust-core, godot-dotnet-smoke]
     runs-on: ubuntu-24.04
     env:
-      AUTOTEST_MODE: "f0"
+      AUTOTEST_MODE: "g1"
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -290,9 +290,10 @@ jobs:
           mkdir -p "$SHOT_DIR"
           RUN_OK=0
           RENDERER_USED="vulkan-lavapipe"
+          LOG_USED="$RUNNER_TEMP/autotest_vulkan.log"
 
           # Approach 1: Vulkan mobile renderer via Mesa Lavapipe
-          if timeout 120 env LIBGL_ALWAYS_SOFTWARE=1 LD_LIBRARY_PATH="$(pwd)/native_dist/linux-x86_64:${LD_LIBRARY_PATH:-}" \
+          if timeout 180 env LIBGL_ALWAYS_SOFTWARE=1 LD_LIBRARY_PATH="$(pwd)/native_dist/linux-x86_64:${LD_LIBRARY_PATH:-}" \
             xvfb-run -a -s "-screen 0 1280x720x24" \
             "$GODOT_EXE" --path game --resolution 1280x720 -- --autotest="${AUTOTEST_MODE}" --screenshot-dir="$SHOT_DIR" \
             > "$RUNNER_TEMP/autotest_vulkan.log" 2>&1; then
@@ -306,8 +307,9 @@ jobs:
             VULKAN_TAIL="$(tail -n 15 "$RUNNER_TEMP/autotest_vulkan.log" | tr '\n' ' ' || true)"
             echo "::warning title=Lavapipe Vulkan attempt failed, trying llvmpipe opengl3::${VULKAN_TAIL}"
             RENDERER_USED="opengl3-llvmpipe"
+            LOG_USED="$RUNNER_TEMP/autotest_gl.log"
             rm -f "$SHOT_DIR"/*.png
-            if timeout 120 env LIBGL_ALWAYS_SOFTWARE=1 LD_LIBRARY_PATH="$(pwd)/native_dist/linux-x86_64:${LD_LIBRARY_PATH:-}" \
+            if timeout 180 env LIBGL_ALWAYS_SOFTWARE=1 LD_LIBRARY_PATH="$(pwd)/native_dist/linux-x86_64:${LD_LIBRARY_PATH:-}" \
               xvfb-run -a -s "-screen 0 1280x720x24" \
               "$GODOT_EXE" --path game --rendering-driver opengl3 --resolution 1280x720 -- --autotest="${AUTOTEST_MODE}" --screenshot-dir="$SHOT_DIR" \
               > "$RUNNER_TEMP/autotest_gl.log" 2>&1; then
@@ -318,13 +320,18 @@ jobs:
           fi
 
           if [ "$RUN_OK" -eq 0 ]; then
-            GL_TAIL="$(tail -n 25 "$RUNNER_TEMP/autotest_gl.log" 2>/dev/null | tr '\n' ' ' || true)"
-            echo "::error title=Screenshot autotest failed::${GL_TAIL}"
+            FAIL_TAIL="$(grep -E 'AUTOTEST_FAIL|ERROR:|SCRIPT ERROR' "$LOG_USED" 2>/dev/null | head -n 12 | tr '\n' ' ' || true)"
+            if [ -z "$FAIL_TAIL" ]; then FAIL_TAIL="$(tail -n 20 "$LOG_USED" 2>/dev/null | tr '\n' ' ' || true)"; fi
+            echo "::error title=Screenshot autotest failed::${FAIL_TAIL}"
             exit 1
           fi
 
-          echo "::notice title=Autotest Renderer::${RENDERER_USED}"
-          CHECK_OUT="$(python3 tools/check_screenshot.py "$SHOT_DIR"/*.png | tr '\n' ' | ')"
+          PASS_LINE="$(grep 'AUTOTEST_PASS' "$LOG_USED" | tail -n 1)"
+          echo "::notice title=Autotest Result (${RENDERER_USED})::${PASS_LINE}"
+          for f in g1_start_screen.png g1_world_3p.png g1_world_1p.png g1_settings.png; do
+            test -f "$SHOT_DIR/$f" || { echo "::error::Missing required screenshot $f"; exit 1; }
+          done
+          CHECK_OUT="$(python3 tools/check_screenshot.py "$SHOT_DIR"/g1_*.png | tr '\n' ' | ')"
           echo "::notice title=Screenshots Verified::${CHECK_OUT}"
 
       - name: Upload screenshot artifact
