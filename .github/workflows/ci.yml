@@ -15,9 +15,9 @@ concurrency:
 
 env:
   GODOT_VERSION: "4.8-stable"
+  GODOT_TEMPLATE_DIR: "4.8.stable.mono"
   GODOT_ARCHIVE: "Godot_v4.8-stable_mono_linux_x86_64.zip"
-  GODOT_DIR: "Godot_v4.8-stable_mono_linux_x86_64"
-  GODOT_BIN: "Godot_v4.8-stable_mono_linux.x86_64"
+  GODOT_TEMPLATES_ARCHIVE: "Godot_v4.8-stable_mono_export_templates.tpz"
   DOTNET_CLI_TELEMETRY_OPTOUT: "1"
   DOTNET_NOLOGO: "1"
 
@@ -52,9 +52,6 @@ jobs:
         with:
           dotnet-version: "10.0.x"
 
-      - name: Print .NET SDKs
-        run: dotnet --list-sdks
-
       - name: Download and verify Godot 4.8-stable (.NET)
         run: |
           set -euo pipefail
@@ -63,63 +60,45 @@ jobs:
           BASE="https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}"
           curl -fsSL -o SHA512-SUMS.txt "${BASE}/SHA512-SUMS.txt"
           curl -fsSL -o "${GODOT_ARCHIVE}" "${BASE}/${GODOT_ARCHIVE}"
-          tr -d '\r' < SHA512-SUMS.txt | grep -E "[[:space:]]${GODOT_ARCHIVE}\$" > expected.sha512 || {
-            echo "::error::Archive ${GODOT_ARCHIVE} not found in SHA512-SUMS.txt"
-            exit 1
-          }
-          SUM_LINE="$(cat expected.sha512)"
-          echo "::notice title=Godot SHA512::${SUM_LINE}"
-          sha512sum -c expected.sha512 || {
-            echo "::error::SHA512 checksum verification failed for ${GODOT_ARCHIVE}"
-            exit 1
-          }
+          tr -d '\r' < SHA512-SUMS.txt | grep -E "[[:space:]]${GODOT_ARCHIVE}\$" > expected.sha512
+          echo "::notice title=Godot SHA512::$(cat expected.sha512)"
+          sha512sum -c expected.sha512
           unzip -q "${GODOT_ARCHIVE}"
-          GODOT_EXE="$(find . -maxdepth 3 -type f -name 'Godot_v*.x86_64' | head -n 1 || true)"
-          if [ -z "$GODOT_EXE" ]; then
-            echo "::error::Extracted Godot binary not found. Contents: $(find . -maxdepth 3 | tr '\n' ' ')"
-            exit 1
-          fi
-          GODOT_EXE="$(realpath "$GODOT_EXE")"
+          GODOT_EXE="$(realpath "$(find . -maxdepth 3 -type f -name 'Godot_v*.x86_64' | head -n 1)")"
           chmod +x "$GODOT_EXE"
           echo "GODOT_EXE=$GODOT_EXE" >> "$GITHUB_ENV"
-          echo "::notice title=Godot Binary::${GODOT_EXE}"
-          VER="$("$GODOT_EXE" --version)"
-          echo "::notice title=Godot Version::${VER}"
+          echo "::notice title=Godot Version::$("$GODOT_EXE" --version)"
 
       - name: Build C# solution
         working-directory: game
         run: |
           set -euo pipefail
-          if ! dotnet restore InfiniteRealms.csproj > "$RUNNER_TEMP/dotnet_restore.log" 2>&1; then
+          dotnet restore InfiniteRealms.csproj > "$RUNNER_TEMP/dotnet_restore.log" 2>&1 || {
             echo "::error title=dotnet restore failed::$(tail -n 15 "$RUNNER_TEMP/dotnet_restore.log" | tr '\n' ' ')"
-            cat "$RUNNER_TEMP/dotnet_restore.log"
-            exit 1
-          fi
-          if ! dotnet build InfiniteRealms.csproj --configuration Debug --no-restore > "$RUNNER_TEMP/dotnet_build.log" 2>&1; then
+            cat "$RUNNER_TEMP/dotnet_restore.log"; exit 1;
+          }
+          dotnet build InfiniteRealms.csproj --configuration Debug --no-restore > "$RUNNER_TEMP/dotnet_build.log" 2>&1 || {
             echo "::error title=dotnet build failed::$(tail -n 20 "$RUNNER_TEMP/dotnet_build.log" | tr '\n' ' ')"
-            cat "$RUNNER_TEMP/dotnet_build.log"
-            exit 1
-          fi
+            cat "$RUNNER_TEMP/dotnet_build.log"; exit 1;
+          }
           cat "$RUNNER_TEMP/dotnet_build.log"
 
       - name: Headless Godot import
         run: |
           set -euo pipefail
-          if ! "$GODOT_EXE" --headless --path game --import --quit > "$RUNNER_TEMP/godot_import.log" 2>&1; then
+          "$GODOT_EXE" --headless --path game --import --quit > "$RUNNER_TEMP/godot_import.log" 2>&1 || {
             echo "::error title=godot import failed::$(tail -n 20 "$RUNNER_TEMP/godot_import.log" | tr '\n' ' ')"
-            cat "$RUNNER_TEMP/godot_import.log"
-            exit 1
-          fi
+            cat "$RUNNER_TEMP/godot_import.log"; exit 1;
+          }
           cat "$RUNNER_TEMP/godot_import.log"
 
       - name: Headless Godot smoke run
         run: |
           set -euo pipefail
-          if ! "$GODOT_EXE" --headless --path game --quit-after 60 > "$RUNNER_TEMP/godot_run.log" 2>&1; then
+          "$GODOT_EXE" --headless --path game --quit-after 60 > "$RUNNER_TEMP/godot_run.log" 2>&1 || {
             echo "::error title=godot smoke exit nonzero::$(tail -n 20 "$RUNNER_TEMP/godot_run.log" | tr '\n' ' ')"
-            cat "$RUNNER_TEMP/godot_run.log"
-            exit 1
-          fi
+            cat "$RUNNER_TEMP/godot_run.log"; exit 1;
+          }
           cat "$RUNNER_TEMP/godot_run.log"
           grep -F "INFINITE REALMS — Phase 0 Task 0.2 Boot" "$RUNNER_TEMP/godot_run.log" || {
             echo "::error title=Missing boot log::$(tail -n 20 "$RUNNER_TEMP/godot_run.log" | tr '\n' ' ')"
@@ -130,3 +109,128 @@ jobs:
             exit 1
           fi
           echo "::notice title=Godot Smoke::PASS (boot string found, zero errors)"
+
+  export-builds:
+    name: Export Linux, Windows & Android debug APK
+    needs: [repo-hygiene, godot-dotnet-smoke]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Download Godot 4.8-stable (.NET) + export templates
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/godot" "$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_DIR}" "$HOME/.config/godot"
+          cd "$RUNNER_TEMP/godot"
+          BASE="https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}"
+          curl -fsSL -o SHA512-SUMS.txt "${BASE}/SHA512-SUMS.txt"
+          curl -fsSL -o "${GODOT_ARCHIVE}" "${BASE}/${GODOT_ARCHIVE}"
+          curl -fsSL -o "${GODOT_TEMPLATES_ARCHIVE}" "${BASE}/${GODOT_TEMPLATES_ARCHIVE}"
+          tr -d '\r' < SHA512-SUMS.txt | grep -E "[[:space:]](${GODOT_ARCHIVE}|${GODOT_TEMPLATES_ARCHIVE})\$" > expected.sha512
+          echo "::notice title=Templates SHA512::$(grep "${GODOT_TEMPLATES_ARCHIVE}" expected.sha512)"
+          sha512sum -c expected.sha512
+          unzip -q "${GODOT_ARCHIVE}"
+          GODOT_EXE="$(realpath "$(find . -maxdepth 3 -type f -name 'Godot_v*.x86_64' | head -n 1)")"
+          chmod +x "$GODOT_EXE"
+          echo "GODOT_EXE=$GODOT_EXE" >> "$GITHUB_ENV"
+          mkdir -p tpl
+          unzip -q "${GODOT_TEMPLATES_ARCHIVE}" -d tpl
+          mv tpl/templates/* "$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_DIR}/"
+          ls -lh "$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_DIR}/" | head -n 20
+
+      - name: Prepare ephemeral debug keystore & Godot editor settings for Android
+        run: |
+          set -euo pipefail
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          JAVA_DIR="${JAVA_HOME:-$(dirname "$(dirname "$(readlink -f "$(which javac)")")")}"
+          KEYSTORE_PATH="$RUNNER_TEMP/debug.keystore"
+          keytool -genkeypair -v -storetype PKCS12 \
+            -keystore "$KEYSTORE_PATH" \
+            -storepass android -keypass android \
+            -alias androiddebugkey \
+            -keyalg RSA -keysize 2048 -validity 365 \
+            -dname "CN=Android Debug,O=InfiniteRealmsCI,C=US" >/dev/null 2>&1
+          echo "::notice title=Android SDK::SDK=${SDK_DIR} JAVA=${JAVA_DIR}"
+          cat > "$HOME/.config/godot/editor_settings-4.8.tres" <<EOF
+          [gd_resource type="EditorSettings" format=3]
+
+          [resource]
+          export/android/android_sdk_path = "${SDK_DIR}"
+          export/android/java_sdk_path = "${JAVA_DIR}"
+          export/android/debug_keystore = "${KEYSTORE_PATH}"
+          export/android/debug_keystore_user = "androiddebugkey"
+          export/android/debug_keystore_pass = "android"
+          EOF
+          ls -la "$SDK_DIR/build-tools" "$SDK_DIR/platforms" | head -n 30
+
+      - name: Import project & export Linux, Windows, Android
+        run: |
+          set -euo pipefail
+          mkdir -p exports/linux exports/windows exports/android
+          "$GODOT_EXE" --headless --path game --import --quit > "$RUNNER_TEMP/import.log" 2>&1 || {
+            echo "::error title=Export import failed::$(tail -n 25 "$RUNNER_TEMP/import.log" | tr '\n' ' ')"
+            cat "$RUNNER_TEMP/import.log"; exit 1;
+          }
+
+          # Linux debug export
+          "$GODOT_EXE" --headless --path game --export-debug "Linux" "../exports/linux/InfiniteRealms.x86_64" > "$RUNNER_TEMP/export_linux.log" 2>&1 || {
+            echo "::error title=Linux export failed::$(tail -n 25 "$RUNNER_TEMP/export_linux.log" | tr '\n' ' ')"
+            cat "$RUNNER_TEMP/export_linux.log"; exit 1;
+          }
+          LINUX_SZ="$(du -sh exports/linux | cut -f1)"
+          echo "::notice title=Linux Export::OK (${LINUX_SZ})"
+
+          # Smoke-run exported Linux binary
+          chmod +x exports/linux/InfiniteRealms.x86_64
+          ./exports/linux/InfiniteRealms.x86_64 --headless --quit-after 30 > "$RUNNER_TEMP/run_linux_export.log" 2>&1 || {
+            echo "::error title=Linux exported binary failed::$(tail -n 20 "$RUNNER_TEMP/run_linux_export.log" | tr '\n' ' ')"
+            cat "$RUNNER_TEMP/run_linux_export.log"; exit 1;
+          }
+          grep -F "INFINITE REALMS — Phase 0 Task 0.2 Boot" "$RUNNER_TEMP/run_linux_export.log" || {
+            echo "::error title=Linux export missing boot line::$(tail -n 20 "$RUNNER_TEMP/run_linux_export.log" | tr '\n' ' ')"
+            exit 1
+          }
+          echo "::notice title=Linux Export Run::PASS"
+
+          # Windows debug export
+          "$GODOT_EXE" --headless --path game --export-debug "Windows Desktop" "../exports/windows/InfiniteRealms.exe" > "$RUNNER_TEMP/export_windows.log" 2>&1 || {
+            echo "::error title=Windows export failed::$(tail -n 25 "$RUNNER_TEMP/export_windows.log" | tr '\n' ' ')"
+            cat "$RUNNER_TEMP/export_windows.log"; exit 1;
+          }
+          WIN_SZ="$(du -sh exports/windows | cut -f1)"
+          echo "::notice title=Windows Export::OK (${WIN_SZ})"
+
+          # Android debug APK export
+          "$GODOT_EXE" --headless --path game --export-debug "Android" "../exports/android/InfiniteRealms-debug.apk" > "$RUNNER_TEMP/export_android.log" 2>&1 || {
+            echo "::error title=Android export failed::$(tail -n 30 "$RUNNER_TEMP/export_android.log" | tr '\n' ' ')"
+            cat "$RUNNER_TEMP/export_android.log"; exit 1;
+          }
+          APK_SZ="$(du -sh exports/android/InfiniteRealms-debug.apk | cut -f1)"
+          echo "::notice title=Android Export::OK (${APK_SZ})"
+
+      - name: Upload Linux export artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: infinite-realms-linux-debug
+          path: exports/linux/
+          retention-days: 7
+
+      - name: Upload Windows export artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: infinite-realms-windows-debug
+          path: exports/windows/
+          retention-days: 7
+
+      - name: Upload Android debug APK artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: infinite-realms-android-debug-apk
+          path: exports/android/InfiniteRealms-debug.apk
+          retention-days: 7

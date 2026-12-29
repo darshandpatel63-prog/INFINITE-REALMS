@@ -26,7 +26,7 @@
 |---|---|---|---|---|
 | **Git** | Any current 2.x | `2.56.1` | VERIFIED | Task 0.1 |
 | **Git LFS** | Required for binary assets in `.gitattributes` | **NOT INSTALLED** | UNVERIFIED (missing) | Before committing binary assets |
-| **Godot Engine (.NET edition)** | `4.8` (.NET), exact patch to be pinned on install | **NOT INSTALLED** (`godot`, `godot4` absent) | UNVERIFIED (missing) | Task 0.2 |
+| **Godot Engine (.NET edition)** | `4.8.stable.mono.official.6b1d9928d` (SHA512 `1f1c7470...337ca6c` verified in CI) | **NOT INSTALLED on VM** (verified in GitHub Actions `ubuntu-24.04`) | VERIFIED (CI) / UNVERIFIED (VM) | Task 0.2 |
 | **Godot Export Templates (.NET)** | Match pinned Godot `4.8` .NET build | **NOT INSTALLED** | UNVERIFIED (missing) | Task 0.3 |
 | **.NET SDK** | Required by Godot `4.8` .NET (verify exact TFM in Task 0.2) | `8.0.134`, `10.0.115` (`dotnet --version` -> `10.0.115`) | VERIFIED (host) | Task 0.2 |
 | **Rust (`rustc` / `cargo`)** | Pin via `rust-toolchain.toml` in Task 0.4 | `rustc 1.100.0 (0ef1bc386 2026-11-09)`, `cargo 1.100.0 (3acc79c0c 2026-11-05)` | VERIFIED (host) | Task 0.4 |
