@@ -32,6 +32,32 @@ public static partial class CoreInterop
     [DllImport(NativeLibName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "ir_core_health_check")]
     public static extern int HealthCheckRaw(ulong seed, out ulong outToken);
 
+    [StructLayout(LayoutKind.Sequential)]
+    public struct SaveRecordV2
+    {
+        public ulong WorldSeed;
+        public uint SlotId;
+        public float PosX;
+        public float PosY;
+        public float PosZ;
+        public float Health;
+        public float Stamina;
+        public float PlaytimeSec;
+        public float Oxygen;
+        public float TemperatureC;
+        public uint BodyId;
+        public uint Flags;
+    }
+
+    [DllImport(NativeLibName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "ir_save_schema_version")]
+    public static extern uint SaveSchemaVersion();
+
+    [DllImport(NativeLibName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "ir_save_write_v2")]
+    public static extern int SaveWriteV2([MarshalAs(UnmanagedType.LPUTF8Str)] string pathUtf8, ref SaveRecordV2 record);
+
+    [DllImport(NativeLibName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "ir_save_read_v2")]
+    public static extern int SaveReadV2([MarshalAs(UnmanagedType.LPUTF8Str)] string pathUtf8, out SaveRecordV2 outRecord, out int outUsedBackup);
+
     public static (bool Ok, string Summary) RunSelfCheck()
     {
         uint abi = AbiVersion();

@@ -48,6 +48,25 @@ uint64_t ir_core_chunk_seed(uint64_t world_seed, int32_t chunk_x, int32_t chunk_
  */
 IrStatus ir_core_health_check(uint64_t seed, uint64_t *out_token);
 
+typedef struct IrSaveRecordV2 {
+    uint64_t world_seed;
+    uint32_t slot_id;
+    float pos_x;
+    float pos_y;
+    float pos_z;
+    float health;
+    float stamina;
+    float playtime_sec;
+    float oxygen;
+    float temperature_c;
+    uint32_t body_id;
+    uint32_t flags;
+} IrSaveRecordV2;
+
+uint32_t ir_save_schema_version(void);
+IrStatus ir_save_write_v2(const char *path_utf8, const IrSaveRecordV2 *record);
+IrStatus ir_save_read_v2(const char *path_utf8, IrSaveRecordV2 *out_record, int32_t *out_used_backup);
+
 #ifdef __cplusplus
 }
 #endif

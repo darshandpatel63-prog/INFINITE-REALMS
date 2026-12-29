@@ -5,9 +5,13 @@
 //! - Every `extern "C"` entrypoint wraps logic in `std::panic::catch_unwind`.
 //! - Only plain `#[repr(C)]` types / scalars cross the C ABI.
 
+use std::ffi::CStr;
+use std::os::raw::c_char;
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::path::Path;
 
 pub mod rng;
+pub mod save;
 
 pub const ABI_VERSION: u32 = 1;
 
@@ -64,6 +68,68 @@ pub unsafe extern "C" fn ir_core_health_check(seed: u64, out_token: *mut u64) ->
         IR_STATUS_OK
     }));
     result.unwrap_or(IR_STATUS_PANIC)
+}
+
+#[no_mangle]
+pub extern "C" fn ir_save_schema_version() -> u32 {
+    save::SAVE_CURRENT_SCHEMA
+}
+
+/// Writes a V2 save atomically to UTF-8 path `path_utf8`.
+///
+/// # Safety
+/// `path_utf8` must be a valid NUL-terminated UTF-8 string; `record` must be a valid pointer.
+#[no_mangle]
+pub unsafe extern "C" fn ir_save_write_v2(
+    path_utf8: *const c_char,
+    record: *const save::SaveRecordV2,
+) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if path_utf8.is_null() || record.is_null() {
+            return IR_STATUS_NULL_PTR;
+        }
+        let Ok(cstr) = (unsafe { CStr::from_ptr(path_utf8) }).to_str() else {
+            return IR_STATUS_INVALID_ARG;
+        };
+        let rec = unsafe { *record };
+        match save::write_save_atomic(Path::new(cstr), &rec) {
+            Ok(()) => IR_STATUS_OK,
+            Err(code) => code,
+        }
+    }))
+    .unwrap_or(IR_STATUS_PANIC)
+}
+
+/// Reads and migrates a save from `path_utf8`, falling back to `.bak` on corruption.
+///
+/// # Safety
+/// `path_utf8` must be a valid NUL-terminated UTF-8 string; `out_record` and `out_used_backup`
+/// must be valid writable pointers (or null, which returns `IR_STATUS_NULL_PTR`).
+#[no_mangle]
+pub unsafe extern "C" fn ir_save_read_v2(
+    path_utf8: *const c_char,
+    out_record: *mut save::SaveRecordV2,
+    out_used_backup: *mut i32,
+) -> i32 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if path_utf8.is_null() || out_record.is_null() || out_used_backup.is_null() {
+            return IR_STATUS_NULL_PTR;
+        }
+        let Ok(cstr) = (unsafe { CStr::from_ptr(path_utf8) }).to_str() else {
+            return IR_STATUS_INVALID_ARG;
+        };
+        match save::read_save_with_backup(Path::new(cstr)) {
+            Ok((rec, used_bak)) => {
+                unsafe {
+                    *out_record = rec;
+                    *out_used_backup = if used_bak { 1 } else { 0 };
+                }
+                IR_STATUS_OK
+            }
+            Err(code) => code,
+        }
+    }))
+    .unwrap_or(IR_STATUS_PANIC)
 }
 
 #[cfg(test)]
