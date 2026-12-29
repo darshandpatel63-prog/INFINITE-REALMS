@@ -136,6 +136,7 @@ jobs:
             -DCMAKE_BUILD_TYPE=Debug \
             -DIR_BUILD_TESTS=OFF \
             -DIR_BUILD_GDEXT=ON \
+            -DGODOTCPP_API_VERSION=4.8 \
             -DGODOT_CPP_DIR="$RUNNER_TEMP/godot-cpp" > "$RUNNER_TEMP/cmake_cfg.log" 2>&1; then
             echo "::error title=GDExtension cmake configure failed::$(tail -n 20 "$RUNNER_TEMP/cmake_cfg.log" | tr '\n' ' ')"
             cat "$RUNNER_TEMP/cmake_cfg.log"; exit 1
